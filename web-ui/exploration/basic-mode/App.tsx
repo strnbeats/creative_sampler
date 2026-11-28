@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { demoName, initialValues, pads, presets } from './data';
 import { MacroDial } from './MacroDial';
-import { MaterialSwatches } from './MacroMaterial';
+import { MaterialSwatches } from '../../shared/rotary/RotaryArtwork';
 
 type Preset = (typeof presets)[number];
 const categories = [...new Set(presets.map(preset => preset.category))];

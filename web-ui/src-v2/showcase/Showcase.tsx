@@ -114,12 +114,12 @@ export function Showcase() {
         <div className="cs-controls">
           <div className="cs-group-heading"><Label>SLICE PLAYBACK</Label><Metadata>PER FRAGMENT</Metadata></div>
           <div className="cs-controls__rotaries">
-            <RotaryControl label="Volume" min={0} max={2} step={0.01} value={volume} accent="mint"
+            <RotaryControl parameter="volume" label="Volume" min={0} max={2} step={0.01} value={volume} accent="mint"
               formatValue={value => `${Math.round(value * 100)}%`} onChange={setVolume} />
-            <RotaryControl label="Pan" min={-1} max={1} step={0.01} value={pan} accent="violet"
+            <RotaryControl parameter="pan" label="Pan" min={-1} max={1} step={0.01} value={pan} accent="violet"
               formatValue={value => Math.abs(value) < 0.01 ? 'CENTER' : `${value < 0 ? 'L' : 'R'} ${Math.round(Math.abs(value) * 100)}`}
               onChange={setPan} />
-            <RotaryControl label="Pitch" min={-24} max={24} step={1} value={pitch} accent="amber"
+            <RotaryControl parameter="pitch" label="Pitch" min={-24} max={24} step={1} value={pitch} accent="amber"
               formatValue={value => `${value > 0 ? '+' : ''}${value} st`} onChange={setPitch} />
           </div>
         </div>

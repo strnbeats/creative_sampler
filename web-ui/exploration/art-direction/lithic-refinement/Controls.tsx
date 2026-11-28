@@ -1,4 +1,6 @@
-import { useId, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useId, type KeyboardEvent } from 'react';
+import { ParameterArtwork } from '../../../shared/rotary/RotaryArtwork';
+import { useRotaryDrag } from '../../../shared/rotary/useRotaryDrag';
 import type { Parameters } from './data';
 
 type Parameter = keyof Parameters;
@@ -17,22 +19,10 @@ const envelope: Definition[] = [
   { id: 'release', label: 'Release', min: 0, max: 600, step: 1, format: milliseconds },
 ];
 
-function dialPoint(angle: number, radius: number) {
-  const radians = angle * Math.PI / 180;
-  return [32 + Math.sin(radians) * radius, 32 - Math.cos(radians) * radius] as const;
-}
-
-function arc(from: number, to: number) {
-  const a = dialPoint(from, 28);
-  const b = dialPoint(to, 28);
-  return `M${a.join(' ')}A28 28 0 ${to - from > 180 ? 1 : 0} 1 ${b.join(' ')}`;
-}
-
 function Dial({ definition, value, change }: { definition: Definition; value: number; change: (value: number) => void }) {
   const { label, min, max, step, bipolar, format } = definition;
-  const angle = (value - min) / (max - min) * 260 - 130;
+  const fraction = (value - min) / (max - min);
   const valueText = format(value);
-  const drag = useRef<{ y: number; value: number } | null>(null);
   const update = (raw: number) => change(Number(Math.min(max, Math.max(min, Math.round(raw / step) * step)).toFixed(3)));
 
   function onKey(event: KeyboardEvent<HTMLDivElement>) {
@@ -45,35 +35,13 @@ function Dial({ definition, value, change }: { definition: Definition; value: nu
     update(next[event.key]);
   }
 
-  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
-    event.currentTarget.focus();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { y: event.clientY, value };
-  }
-
-  const anchor = bipolar ? 0 : -130;
+  const { handlers } = useRotaryDrag(fraction, next => update(min + next * (max - min)), { travel: 180 });
   return <div className="dial" role="slider" tabIndex={0} aria-label={label}
     aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={valueText}
-    onKeyDown={onKey} onPointerDown={onPointerDown}
-    onPointerMove={event => {
-      if (drag.current) update(drag.current.value + (drag.current.y - event.clientY) * (max - min) / 180);
-    }}
-    onLostPointerCapture={() => { drag.current = null; }}>
+    onKeyDown={onKey} {...handlers}>
     <span className="dial-label">{label}</span>
     <span className="dial-body" aria-hidden="true">
-      <svg viewBox="0 0 64 64" className="dial-scale">
-        <path className="dial-track" d={arc(-130, 130)} />
-        {Array.from({ length: 11 }, (_, i) => {
-          const major = i === 0 || i === 5 || i === 10;
-          const theta = i * 26 - 130;
-          return <line key={i} className={major ? 'dial-tick major' : 'dial-tick'}
-            x1={dialPoint(theta, major ? 30 : 30.8)[0]} y1={dialPoint(theta, major ? 30 : 30.8)[1]}
-            x2={dialPoint(theta, 32)[0]} y2={dialPoint(theta, 32)[1]} />;
-        })}
-        {Math.abs(angle - anchor) > .1 && <path className="dial-value-arc" d={arc(Math.min(angle, anchor), Math.max(angle, anchor))} />}
-      </svg>
-      <span className="dial-cap" style={{ '--angle': `${angle}deg` } as CSSProperties}><i /></span>
+      <ParameterArtwork parameter={definition.id} fraction={fraction} bipolar={bipolar} />
     </span>
     <span className="dial-value">{valueText}</span>
   </div>;

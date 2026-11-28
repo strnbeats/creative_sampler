@@ -1,0 +1,54 @@
+.living-rotary {
+  --turn: 0;
+  --activity: 0;
+  --lift: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+[role="slider"]:is(:hover, :focus-visible):not([aria-disabled="true"]) .living-rotary { --lift: 1; }
+.living-rotary .material-body {
+  transform: translateY(calc(-1.8px * var(--lift)));
+  transition: transform 130ms ease-out;
+}
+[role="slider"]:active:not([aria-disabled="true"]) .material-body { transform: translateY(1px); }
+.living-rotary .surface, .living-rotary .inlay {
+  transform-origin: 84px 80px;
+}
+.living-rotary .surface {
+  transform: translate(calc(var(--slide, 0px) * var(--turn)), calc(var(--rise, 0px) * var(--activity)))
+    rotate(calc(var(--twist, 0deg) * var(--turn))) skewX(calc(var(--shear, 0deg) * var(--turn)));
+}
+.living-rotary .inlay {
+  transform: rotate(calc(var(--turn) * -5deg)) translateX(calc(var(--turn) * -2px));
+  opacity: calc(.60 + .12 * var(--lift) + .28 * var(--activity));
+}
+.living-rotary[data-material="heat"] { --rise: -5px; --shear: 4deg; }
+.living-rotary[data-material="crush"] { --slide: 8px; }
+.living-rotary[data-material="grain"] { --slide: -4px; --rise: -4px; }
+.living-rotary[data-material="motion"] { --shear: 9deg; --slide: 5px; }
+.living-rotary[data-material="space"] { --twist: -8deg; --rise: 4px; }
+.living-rotary[data-material="chaos"] { --twist: 7deg; --slide: -5px; }
+.living-rotary[data-material="air"] { --rise: -7px; --shear: -5deg; }
+.living-rotary[data-material="prism"] { --twist: 8deg; }
+.living-rotary[data-material="echo"] { --slide: 7px; --rise: -3px; }
+.living-rotary[data-material="chrome"] { --twist: -12deg; }
+.living-rotary[data-material="energy"] { --shear: -8deg; --rise: -3px; }
+.living-rotary[data-material="film"] { --slide: -7px; --shear: 2deg; }
+/* Differential movement within a skin keeps the outer relief seated in the panel. */
+.living-rotary[data-material="crush"] .surface rect:nth-of-type(even) { transform: translateX(calc(-12px * var(--turn))); }
+.living-rotary[data-material="grain"] .surface circle:nth-of-type(3n) { transform: translate(calc(6px * var(--turn)), calc(-4px * var(--activity))); }
+.living-rotary[data-material="energy"] .inlay { opacity: calc(.50 + .50 * var(--activity)); }
+.living-rotary[data-material="air"] .inlay { transform: translateY(calc(5px * var(--activity))); }
+.living-rotary[data-material="film"] .inlay { transform: translateX(calc(4px * var(--turn))); }
+.living-rotary .scale-tick { stroke: #a5927d; stroke-linecap: round; }
+.living-rotary .scale-tick.lit { stroke: #aa5835; }
+[aria-disabled="true"] .living-rotary { opacity: .55; }
+@media (prefers-reduced-motion: reduce) {
+  .living-rotary .material-body, .living-rotary .surface, .living-rotary .inlay {
+    transform: none !important;
+    transition: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { ParameterArtwork } from '../../shared/rotary/RotaryArtwork';
 import { useId, type CSSProperties } from 'react';
 import { Pause, Play, Square } from 'lucide-react';
 import type { DemoSlice } from '../../src-v2/demo/demoData';
@@ -41,16 +42,17 @@ export function Envelope({ slice }: { slice: DemoSlice }) {
 export function Parameters({ slice, type }: { slice: DemoSlice; type: 'dial' | 'bar' | 'rail' }) {
   const pan = Math.round(slice.pan * 100);
   const params = [
-    { label: 'Volume', value: `${slice.volume.toFixed(2)}×`, point: slice.volume * 50 },
-    { label: 'Pan', value: pan === 0 ? 'Center' : `${Math.abs(pan)} ${pan < 0 ? 'L' : 'R'}`, point: 50 + pan / 2 },
-    { label: 'Pitch', value: `${slice.pitch > 0 ? '+' : ''}${slice.pitch} st`, point: 50 + slice.pitch / 48 * 100 },
+    { parameter: 'volume' as const, label: 'Volume', value: `${slice.volume.toFixed(2)}×`, point: slice.volume * 50 },
+    { parameter: 'pan' as const, label: 'Pan', value: pan === 0 ? 'Center' : `${Math.abs(pan)} ${pan < 0 ? 'L' : 'R'}`, point: 50 + pan / 2 },
+    { parameter: 'pitch' as const, label: 'Pitch', value: `${slice.pitch > 0 ? '+' : ''}${slice.pitch} st`, point: 50 + slice.pitch / 48 * 100 },
   ];
   return <dl className={`parameters parameters--${type}`} aria-label="Slice parameters, read only">
-    {params.map(({ label, value, point }) => <div key={label} style={{
-      '--point': `${point}%`, '--angle': `${point * 2.6 - 130}deg`, '--arc': `${point * 2.6}deg`,
+    {params.map(({ parameter, label, value, point }) => <div key={label} style={{
+      '--point': `${point}%`,
     } as CSSProperties}>
       <dt>{label}</dt>
-      <span className="parameter-mark" aria-hidden="true"><i /></span>
+      <span className="parameter-mark" aria-hidden="true">{type === 'dial'
+        ? <ParameterArtwork parameter={parameter} fraction={point / 100} bipolar={parameter !== 'volume'} /> : <i />}</span>
       <dd>{value}</dd>
     </div>)}
   </dl>;

@@ -1,4 +1,4 @@
-export type MacroMaterialId = 'heat' | 'crush' | 'grain' | 'motion' | 'space' | 'chaos' | 'air' | 'prism' | 'echo' | 'chrome' | 'energy' | 'film';
+import type { RotaryMaterial as MacroMaterialId } from '../../shared/rotary/RotaryArtwork';
 
 type Macro = {
   name: string;

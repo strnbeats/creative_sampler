@@ -1,10 +1,10 @@
-import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useId, type KeyboardEvent } from 'react';
 
-import type { MacroMaterialId } from './data';
-import { MacroGraphic } from './MacroMaterial';
+import { RotaryArtwork, type RotaryMaterial } from '../../shared/rotary/RotaryArtwork';
+import { useRotaryDrag } from '../../shared/rotary/useRotaryDrag';
 
 type Props = {
-  material: MacroMaterialId;
+  material: RotaryMaterial;
   tint: string;
   label: string;
   value: number;
@@ -17,15 +17,9 @@ type Props = {
 const clamp = (value: number) => Math.round(Math.min(100, Math.max(0, value)));
 
 export function MacroDial({ material, tint, label, value, defaultValue, mapping, disabled, onChange }: Props) {
-  const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ id: number; y: number; value: number } | null>(null);
+  const { handlers, dragging } = useRotaryDrag(value / 100, next => onChange(clamp(next * 100)),
+    { travel: 100 / .65, fineTravel: 500, disabled });
   const hintId = useId();
-
-  function finish(event: PointerEvent<HTMLDivElement>) {
-    if (drag.current?.id !== event.pointerId) return;
-    drag.current = null;
-    setDragging(false);
-  }
 
   function handleKey(event: KeyboardEvent<HTMLDivElement>) {
     let next: number;
@@ -49,22 +43,10 @@ export function MacroDial({ material, tint, label, value, defaultValue, mapping,
       aria-label={label} aria-describedby={hintId} aria-disabled={disabled}
       aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={value} aria-valuetext={`${value} percent`}
-      onPointerDown={event => {
-        if (disabled || event.button !== 0) return;
-        event.currentTarget.focus({ preventScroll: true });
-        event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { id: event.pointerId, y: event.clientY, value };
-        setDragging(true);
-      }}
-      onPointerMove={event => {
-        const start = drag.current;
-        if (start?.id === event.pointerId)
-          onChange(clamp(start.value + (start.y - event.clientY) * (event.shiftKey ? .2 : .65)));
-      }}
-      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      {...handlers}
       onDoubleClick={() => { if (!disabled) onChange(defaultValue); }}
       onKeyDown={event => { if (!disabled) handleKey(event); }}>
-      <MacroGraphic material={material} tint={tint} value={value} />
+      <RotaryArtwork material={material} tint={tint} fraction={value / 100} />
     </div>
     <div className="macro-reading">
       <h3 title={label}>{label}</h3>

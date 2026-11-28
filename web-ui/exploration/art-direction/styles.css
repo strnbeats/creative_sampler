@@ -135,16 +135,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 .lithic .envelope { padding-inline: clamp(10px, 2.3vw, 32px); border-inline: 1px solid var(--rule); }
 .parameters--dial { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .parameters--dial div { display: grid; justify-items: center; gap: 5px; }
-.parameters--dial .parameter-mark {
-  width: clamp(28px, 5.2vw, 68px); aspect-ratio: 1; border-radius: 50%;
-  background: conic-gradient(from 230deg, var(--accent) 0 var(--arc), #b5a596 var(--arc) 260deg, transparent 260deg);
-}
-.parameters--dial .parameter-mark::before {
-  content: ""; position: absolute; inset: 8%; border: 1px solid #9f8d7c; border-radius: inherit;
-  background: linear-gradient(145deg, #f0ebe2 12%, #ccbfae 100%);
-  box-shadow: inset 0 0 0 2px #ffffff40, 0 2px 4px #291a1728;
-}
-.parameters--dial .parameter-mark i { inset: 14% 48% 50%; transform: rotate(var(--angle)); transform-origin: bottom; background: var(--accent); border-radius: 2px; }
+.parameters--dial .parameter-mark { width: clamp(28px, 5.2vw, 68px); aspect-ratio: 1; }
 .lithic-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--rule); }
 .lithic-footer .attack-key { border-color: var(--accent); }
 

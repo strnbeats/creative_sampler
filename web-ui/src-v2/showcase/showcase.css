@@ -81,14 +81,7 @@ button { color: inherit; font: inherit; }
 .cs-rotary--mint { color: var(--cs-color-mint); }
 .cs-rotary--amber { color: var(--cs-color-amber); }
 .cs-rotary__face { width: 64px; height: 64px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: ns-resize; touch-action: none; }
-.cs-rotary__face:hover .cs-rotary__hub, .cs-rotary__face:focus-visible .cs-rotary__hub { fill: var(--cs-color-surface-hover); stroke: currentColor; }
 .cs-rotary__face:focus-visible { outline: 1px solid currentColor; outline-offset: 2px; }
-.cs-rotary__svg { width: 64px; height: 64px; overflow: visible; }
-.cs-rotary__track, .cs-rotary__progress { fill: none; stroke-width: 2.3; stroke-linecap: round; }
-.cs-rotary__track { stroke: var(--cs-color-border); }
-.cs-rotary__progress { stroke: currentColor; filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 24%, transparent)); transition: stroke-dasharray var(--cs-motion-fast) linear; }
-.cs-rotary__hub { fill: #20202a; stroke: #393641; stroke-width: 1; transition: fill var(--cs-motion-fast) var(--cs-ease-standard), stroke var(--cs-motion-fast) var(--cs-ease-standard); }
-.cs-rotary__indicator { stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .cs-rotary__value { color: var(--cs-color-text); font: 11px var(--cs-font-data); white-space: nowrap; }
 .cs-rotary__label { font-size: 7px; letter-spacing: .1em; }
 .cs-rotary.is-disabled { color: var(--cs-color-disabled); }
@@ -150,7 +143,7 @@ button { color: inherit; font: inherit; }
   .cs-envelope__labels { font-size: 6px; }
   .cs-envelope__labels b { margin-left: 1px; }
   .cs-controls__rotaries { gap: 2px; }
-  .cs-rotary__face, .cs-rotary__svg { width: 52px; height: 52px; }
+  .cs-rotary__face { width: 52px; height: 52px; }
   .cs-rotary__value { font-size: 9px; }
   .cs-rotary__label { font-size: 6px; }
   .cs-transport { height: 60px; gap: 8px; }
@@ -172,7 +165,7 @@ button { color: inherit; font: inherit; }
   .cs-control-study { grid-template-columns: 72px 1px minmax(0, 1fr); }
   .cs-control-study > .cs-divider:nth-of-type(2) { display: none; }
   .cs-envelope { display: none; }
-  .cs-rotary__face, .cs-rotary__svg { width: 47px; height: 47px; }
+  .cs-rotary__face { width: 47px; height: 47px; }
   .cs-transport__output { display: none; }
 }
 

@@ -182,27 +182,10 @@ button { cursor: pointer; }
 .dial-body { touch-action: none; cursor: ns-resize; user-select: none; }
 .dial-body:focus-visible { outline: 2px solid #a44c29; outline-offset: 3px; border-radius: 50%; }
 .dial.is-pending .dial-value { color: #8f472b; }
-.dial.is-dragging .dial-cap { box-shadow: inset 0 0 0 2px #fff8, inset 0 -2px 4px #8f75614d, 0 0 0 2px #b86a46a3, 0 2px 4px #472b1d39; }
 .parameter-status { grid-column: 1 / -1; color: #7a3427; font: 10px var(--mono); overflow-wrap: anywhere; }
 .dial-label { font-size: 11px; color: var(--muted); }
 .dial-value { font: 12px var(--mono); white-space: nowrap; }
 .dial-body { display: block; position: relative; width: var(--diameter); aspect-ratio: 1; }
-.dial-scale { position: absolute; width: 100%; height: 100%; inset: 0; overflow: visible; }
-.dial-track, .dial-value-arc { fill: none; stroke-width: 2; }
-.dial-track { stroke: #ae9d8d; }
-.dial-value-arc { stroke: #a25535; stroke-linecap: round; }
-.dial-tick { stroke: #958779; stroke-width: .7; }
-.dial-tick.major { stroke: #6c5c50; stroke-width: 1.05; }
-.dial-cap {
-  position: absolute; inset: 15%; border-radius: 50%;
-  border: 1px solid #9c8978;
-  background: radial-gradient(ellipse at 36% 26%, #f9f5ed 6%, #eee7dc 39%, #c1b0a0 100%);
-  box-shadow: inset 0 0 0 2px #ffffff50, inset 0 -2px 4px #8f75614d, 0 2px 4px #472b1d39;
-}
-.dial-cap i {
-  position: absolute; display: block; left: calc(50% - 1px); top: 8%; bottom: 50%; width: 2px;
-  background: #894323; border-radius: 1px; transform: rotate(var(--angle)); transform-origin: center bottom;
-}
 
 .status { min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--rule); }
 .transport { display: flex; align-items: center; gap: 9px; font-size: 12px; }

@@ -180,15 +180,9 @@ button:disabled { cursor: default; opacity: .55; }
   -webkit-tap-highlight-color: transparent;
 }
 .macro-hit[aria-disabled="true"] { opacity: .68; cursor: default; }
-.dial-graphic { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.dial-body { transition: filter 160ms, transform 160ms; }
-.macro-hit:hover:not([aria-disabled="true"]) .dial-body { transform: translateY(-2px); filter: brightness(1.085) drop-shadow(0 3px 2px #52342233); }
-.macro.is-dragging .macro-hit .dial-body { transform: translateY(1px); filter: brightness(1.13) saturate(1.18); }
 .macro-hit:hover:not([aria-disabled="true"]) .dial-position, .macro-hit:focus-visible .dial-position { fill: #b76034; stroke: #fff9ee; }
 .macro.is-dragging .dial-position { fill: #7a331a; stroke-width: 1.8; }
-.tick { stroke: #aa9581; stroke-linecap: round; }
-.tick-lit { stroke: #9e522f; }
-.macro.is-dragging .tick-lit { stroke: #b74820; }
+
 .macro-reading { display: flex; align-items: baseline; gap: 8px; max-width: 100%; }
 .macro-reading h3 { min-width: 0; font-size: clamp(13px, 1.25vw, 18px); font-weight: 680; letter-spacing: -.025em; }
 .macro-value { flex: none; font: 650 clamp(13px, 1.4vw, 21px)/1 var(--mono); color: #823f26; }
@@ -433,5 +427,5 @@ button:disabled { cursor: default; opacity: .55; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dial-body, .pad { transition: none; }
+  .pad { transition: none; }
 }

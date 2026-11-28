@@ -1,5 +1,9 @@
 import { memo, useId } from 'react';
-import type { MacroMaterialId } from './data';
+import { useMaterialMotion } from './useMaterialMotion';
+import { SurfaceInlay } from './SurfaceInlay';
+import './rotary.css';
+
+export type RotaryMaterial = 'heat' | 'crush' | 'grain' | 'motion' | 'space' | 'chaos' | 'air' | 'prism' | 'echo' | 'chrome' | 'energy' | 'film';
 
 type MaterialProps = { amount: number; paint: (name: string) => string };
 
@@ -262,7 +266,7 @@ function Film({ amount, paint }: MaterialProps) {
 }
 
 function Relief({ material, amount, ink, tint, paint }: MaterialProps & {
-  material: MacroMaterialId; ink: string; tint: string;
+  material: RotaryMaterial; ink: string; tint: string;
 }) {
   switch (material) {
     case 'heat':
@@ -350,7 +354,7 @@ function Relief({ material, amount, ink, tint, paint }: MaterialProps & {
   }
 }
 
-const swatchMarks: Record<MacroMaterialId, string> = {
+const swatchMarks: Record<RotaryMaterial, string> = {
   heat: 'M34 97Q53 110 77 76T125 59M41 110Q72 128 92 95T131 80',
   crush: 'M41 55h18v18H41ZM80 66h26v16H80ZM56 93h20v17H56ZM98 109h18v12H98Z',
   grain: 'M58 57h1m16 8h1m22-9h1m17 22h1m-58 10h1m17 16h1m21-14h1m5 24h1m-40 7h1',
@@ -366,7 +370,7 @@ const swatchMarks: Record<MacroMaterialId, string> = {
 };
 
 export function MaterialSwatches({ materials, tint }: {
-  materials: readonly MacroMaterialId[]; tint: string;
+  materials: readonly RotaryMaterial[]; tint: string;
 }) {
   const id = useId();
   return <svg viewBox="0 0 105 54" className="preset-swatches" aria-hidden="true">
@@ -387,17 +391,18 @@ export function MaterialSwatches({ materials, tint }: {
   </svg>;
 }
 
-export const MacroGraphic = memo(function MacroGraphic({ material, tint, value }: {
-  material: MacroMaterialId; tint: string; value: number;
+export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4754e', fraction, bipolar = false, compact = false }: {
+  material: RotaryMaterial; tint?: string; fraction: number; bipolar?: boolean; compact?: boolean;
 }) {
   const id = useId();
   const ref = (name: string) => `url(#${id}-${name})`;
-  const amount = value / 100;
+  const amount = Math.max(0, Math.min(1, fraction));
+  const motion = useMaterialMotion(amount);
   const angle = -128 + amount * 256;
   const { ink, top, bottom, outline, render: Texture } = varieties[material];
   const [tipX, tipY] = point(angle, 76);
 
-  return <svg className="dial-graphic" data-material={material} viewBox="0 0 168 168" aria-hidden="true">
+  return <svg ref={motion} className="living-rotary" data-compact={compact || undefined} data-material={material} viewBox="0 0 168 168" aria-hidden="true">
     <defs>
       <clipPath id={`${id}-face`}><path d={outline} /></clipPath>
       <linearGradient id={`${id}-body`} x2="32%" y2="100%">
@@ -471,15 +476,21 @@ export const MacroGraphic = memo(function MacroGraphic({ material, tint, value }
     </defs>
 
     <ellipse cx="84" cy="110" rx="61" ry="52" fill={ref('shadow')} />
-    <g className="dial-body">
+    <g className="material-body">
       <g className="dial-relief"><Relief material={material} amount={amount} tint={tint} ink={ink} paint={ref} /></g>
       <path d={outline} transform="translate(0 8)" fill={ref('skirt')} stroke={bottom} strokeWidth="1" />
       <path d={outline} transform="translate(0 4)" fill={top} fillOpacity=".8" />
       <path d={outline} fill={ref('body')} />
       <g clipPath={ref('face')}>
-        <Texture amount={amount} paint={ref} />
+        <g className="surface">
+          {compact
+            ? <path d={swatchMarks[material]} fill="none" stroke={ink} opacity=".8" strokeWidth="4"
+                transform={`rotate(${(amount - .5) * 23} 84 80)`} />
+            : <Texture amount={amount} paint={ref} />}
+        </g>
         <path d={outline} fill={tint} opacity=".12" />
         <path d={outline} fill={ref('reflection')} />
+        <SurfaceInlay material={material} ink={ink} amount={amount} />
         <path d={outline} fill="none" stroke={ink} strokeWidth="6" opacity=".18" />
       </g>
       <path d={outline} fill="none" stroke={bottom} strokeWidth=".75" />
@@ -488,10 +499,26 @@ export const MacroGraphic = memo(function MacroGraphic({ material, tint, value }
     {Array.from({ length: 17 }, (_, index) => {
       const [x1, y1] = point(-128 + index * 16, index % 4 === 0 ? 73 : 76);
       const [x2, y2] = point(-128 + index * 16, 80);
-      return <line key={index} className={index / 16 <= amount ? 'tick tick-lit' : 'tick'}
-        x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={index % 4 === 0 ? 1.5 : .9} />;
+      const anchor = bipolar ? .5 : 0;
+      const lit = index / 16 >= Math.min(anchor, amount) && index / 16 <= Math.max(anchor, amount);
+      return <line key={index} className={lit ? 'scale-tick lit' : 'scale-tick'}
+        x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={compact ? (index % 4 === 0 ? 3 : 1.8) : (index % 4 === 0 ? 1.5 : .9)} />;
     })}
+    <path d={`M${tipX} ${tipY} L${point(angle, 64).join(' ')}`} stroke="#492e25" strokeWidth="4" strokeLinecap="round" />
     <rect className="dial-position" x={tipX - 3.8} y={tipY - 3.8} width="7.6" height="7.6" rx="1"
       transform={`rotate(${angle + 45} ${tipX} ${tipY})`} fill="#a65431" stroke="#f8ebd8" strokeWidth="1.15" />
   </svg>;
 });
+
+const parameterMaterials = {
+  volume: 'heat', pan: 'motion', pitch: 'prism', attack: 'energy',
+  decay: 'echo', sustain: 'chrome', release: 'space',
+} as const;
+
+export type RotaryParameter = keyof typeof parameterMaterials;
+
+export function ParameterArtwork({ parameter, fraction, bipolar = false }: {
+  parameter: RotaryParameter; fraction: number; bipolar?: boolean;
+}) {
+  return <RotaryArtwork compact material={parameterMaterials[parameter]} fraction={fraction} bipolar={bipolar} />;
+}

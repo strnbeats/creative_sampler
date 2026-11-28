@@ -10,10 +10,17 @@ public:
     void resized() override;
     void paint(juce::Graphics&) override;
 private:
-    struct Dial final : juce::Slider
+    struct Dial final : juce::Slider, private juce::Timer
     {
         SliceField field {};
         juce::Colour accent;
+        juce::Path face, engraving;
+        double lastPosition = -1.0, lastChangeMs = 0.0, lastTickMs = 0.0;
+        juce::Point<float> drift;
+        float rotation = 0.0f, motion = 0.0f;
+        void observePosition();
+        void timerCallback() override;
+        ~Dial() override { stopTimer(); }
         std::optional<std::pair<std::uint64_t, SliceId>> dragTarget;
         void paint(juce::Graphics&) override;
         void mouseEnter(const juce::MouseEvent& e) override { Slider::mouseEnter(e); repaint(); }
