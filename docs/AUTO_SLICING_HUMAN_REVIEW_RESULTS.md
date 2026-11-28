@@ -82,4 +82,51 @@ Hybrid следует оставить без изменений до прове
 
 ### Отдельный roadmap: Sync with BPM
 
-`Sync with BPM` — отдельная будущая функция, не часть Auto Slicing и не фактор текущих оценок. Предлагаемый этап: определить Source BPM и musical length, получать target BPM из Host Transport, предусмотреть ручную коррекцию обоих исходных значений и выполнять time-stretch с сохранением высоты тона. Реализацию и выбор алгоритма time-stretch планировать отдельно после аудита host transport и realtime/worker границ.
+`Sync with BPM` — отдельная будущая функция, не часть Auto Slicing и не фактор текущих оценок. Её отдельный продуктовый этап должен покрывать автоматический Source BPM, получение и последующие изменения target BPM из DAW Host Transport, time-stretch с сохранением высоты тона, ручную коррекцию исходного BPM и музыкальной длины, а также сохранение транзиентов при растяжении ударных. Алгоритм и границы worker/audio-thread требуют отдельного технического исследования до реализации.
+
+## Повторная проверка целостности C.5.4
+
+Сверка выполнена по CSV курации, оценочному CSV, PCM manifest и per-sample JSON. Она не смешивает пригодность исходника с качеством алгоритмической нарезки.
+
+- `corpus-curation/human_review.csv` содержит 59 записей и 15 primary со статусом `accepted`. Оценочные поля в нём пусты. `accepted` здесь означает, что пользователь принял исходники в корпус.
+- `corpus-curation/runner-primary/human_review.csv` содержит 15 уникальных sample ID. Для каждого заполнены десять оценок по пяти критериям на стратегию, два verdict и предпочтение. Итого 150 числовых оценок и 30 verdict.
+- ID и категории совпадают с PCM manifest и JSON-планами. Существуют обе стратегии на каждом семпле. Все 30 планов валидны и имеют полное покрытие. Границы Transient и Hybrid внутри каждой пары совпадают.
+
+Не обнаружены дубликаты и неизвестные ID, пропущенные оценки, значения вне диапазона 1–5 или несоответствия стратегии. Комментарии прочитаны CSV-парсером, включая переносы строк. Оценки, manifest, JSON и аудио не изменялись.
+
+### Сравнение по каждому материалу
+
+| ID | Категория | Слайсы T/H | Границы совпали | Сетка и решение Hybrid | Вердикт T/H | Предпочтение |
+|---|---|---:|---|---|---|---|
+| dru-01 | Drums | 13 / 13 | Да | unreliable, weakTempo; transient fallback | Accept / Accept | Equal |
+| dru-02 | Drums | 12 / 12 | Да | ambiguous, competingTempos; transient fallback | Accept / Accept | Transient |
+| dru-03 | Drums | 8 / 8 | Да | unreliable, weakTempo; transient fallback | Accept / Accept | Equal |
+| dru-04 | Drums | 15 / 15 | Да | unreliable, weakTempo; transient fallback | Accept / Accept | Transient |
+| dru-05 | Drums | 13 / 13 | Да | ambiguous, competingTempos; transient fallback | Accept / Accept | Equal |
+| mel-01 | Melodic | 1 / 1 | Да | unreliable, weakTempo; transient fallback | Reject / Reject | Neither |
+| mel-02 | Melodic | 14 / 14 | Да | unreliable, weakTempo; transient fallback | Needs Improvement / Needs Improvement | Transient |
+| mel-03 | Melodic | 1 / 1 | Да | unreliable, weakTempo; transient fallback | Reject / Reject | Neither |
+| mel-04 | Melodic | 1 / 1 | Да | ambiguous, competingTempos; transient fallback | Reject / Reject | Neither |
+| mel-05 | Melodic | 5 / 5 | Да | unreliable, weakTempo; transient fallback | Accept / Accept | Hybrid |
+| voc-01 | Vocals / voice-like | 1 / 1 | Да | unreliable, weakTempo; transient fallback | Reject / Reject | Neither |
+| voc-02 | Vocals / voice-like | 18 / 18 | Да | unreliable, weakTempo; transient fallback | Accept / Accept | Equal |
+| voc-03 | Vocals / voice-like | 7 / 7 | Да | unreliable, weakTempo; transient fallback | Accept / Accept | Equal |
+| voc-04 | Vocals / voice-like | 4 / 4 | Да | unreliable, weakTempo; transient fallback | Needs Improvement / Needs Improvement | Equal |
+| voc-05 | Vocals / voice-like | 1 / 1 | Да | unreliable, weakTempo; transient fallback | Reject / Reject | Neither |
+
+T/H означает Transient / Hybrid. На стратегию приходится 114 slices и 99 внутренних границ. Все пары имеют одинаковые позиции границ. Это подтверждает идентичность результатов пары на текущем корпусе, но само по себе не подтверждает музыкальное качество.
+
+### Приоритет экспериментов
+
+| Приоритет | Данные | Компонент-гипотеза | Проверка |
+|---|---|---|---|
+| High | В пяти Reject пользователь отметил отсутствие полезного разрезания. Четыре плана содержат один slice из-за `weakTransients`, один — из-за `noFeasibleSplit` | Порог значимости кандидатов и переход на единственный slice | Для этих пяти файлов вручную отметить желаемые границы, затем сравнить текущий fallback с отдельными экспериментами по чувствительности и политике fallback. Сохранить базовые результаты для регрессии |
+| Medium | `mel-02`: замечены слишком длинные и короткие slices, а также clicking при воспроизведении. Границы T/H совпадают | Выбор transient-кандидатов или поведение playback на границах | Сопоставить замеченные места с frame boundaries и прослушать исходник и отдельные slices, различая click на границе и звук самого источника |
+| Medium | `voc-04`: комментарий сообщает о тишине в первом slice; Boundary и Tail получили по 3 | Начало материала и тихие участки перед атакой | Проверить PCM уровень у начала, frame boundary первого slice и вручную отметить желаемое начало |
+| Low | `voc-03`: последний slice назван длинным, но приемлемым для повторяющегося материала | Значимость последней границы | Проверить, нужен ли дополнительный музыкальный разрез без потери исходного хвоста |
+
+`Critical` не назначен: все планы валидны и полностью покрывают PCM. High указывает на заметно неудовлетворительный результат для конкретных файлов, а не на отказ инфраструктуры.
+
+### Границы вывода
+
+У этих 15 материалов нет надёжной Beat Grid, поэтому Hybrid не проверен на реальном grid-assisted выборе. Категория Vocals включает voice-like материалы и не подтверждает наличие настоящих вокальных фраз. Не заполнены независимые reference boundaries, `is_real_vocal`, loop status, swing и другие подробные признаки. Средние значения описывают только эту небольшую выбранную выборку.
