@@ -22,12 +22,14 @@ class ReviewServerTests(unittest.TestCase):
         (self.root / "pcm-primary").mkdir()
         (self.root / "runner-primary/dru-01").mkdir(parents=True)
         (self.root / "runner-primary/dru-02").mkdir(parents=True)
+        (self.root / "runner-primary/mel-06").mkdir(parents=True)
         self._write_csv(
             "curated_candidates.csv",
-            ["id", "selection_role", "review_status"],
+            ["id", "filename", "selection_role", "review_status", "classification_confidence", "proposed_subcategory"],
             [
-                {"id": "dru-01", "selection_role": "primary", "review_status": "accepted"},
-                {"id": "dru-02", "selection_role": "reserve", "review_status": "accepted"},
+                {"id": "dru-01", "filename": "primary.wav", "selection_role": "primary", "review_status": "accepted"},
+                {"id": "dru-02", "filename": "accepted reserve.wav", "selection_role": "reserve", "review_status": "accepted"},
+                {"id": "mel-06", "filename": "candidate.wav", "selection_role": "reserve", "review_status": "unreviewed", "classification_confidence": "low", "proposed_subcategory": "synth loop candidate"},
             ],
         )
         self._write_csv(
@@ -36,20 +38,24 @@ class ReviewServerTests(unittest.TestCase):
             [
                 {"local_id": "dru-01", "relative_path": str(self.root / "pcm-primary/dru-01.wav"), "category": "drums", "review_status": "accepted"},
                 {"local_id": "dru-02", "relative_path": str(self.root / "pcm-primary/dru-02.wav"), "category": "drums", "review_status": "accepted"},
+                {"local_id": "mel-06", "relative_path": str(self.root / "pcm-primary/mel-06.wav"), "category": "melodic", "review_status": "unreviewed"},
             ],
         )
         self._write_wav(self.root / "pcm-primary/dru-01.wav")
         self._write_wav(self.root / "pcm-primary/dru-02.wav")
+        self._write_wav(self.root / "pcm-primary/mel-06.wav")
         result = {
             "sample": {"frames": 4, "sampleRateHz": 8000, "channels": 1},
             "analysis": {"beatGrid": {"reliability": "unreliable"}},
             "plans": {name: self._plan() for name in ("transient", "hybrid")},
         }
         (self.root / "runner-primary/dru-01/result.json").write_text(json.dumps(result), encoding="utf-8")
+        (self.root / "runner-primary/mel-06/result.json").write_text(json.dumps(result), encoding="utf-8")
         original_fields = ["local_id", "category", "review_status", "transient_rating_1_to_5", "hybrid_rating_1_to_5", "comments", "reviewer", "custom_legacy"]
         original_rows = [
             {"local_id": "dru-01", "category": "drums", "review_status": "accepted", "comments": "keep this note", "reviewer": "human", "custom_legacy": "retain"},
             {"local_id": "dru-02", "category": "drums", "review_status": "accepted", "comments": "reserve note", "reviewer": "human", "custom_legacy": "reserve"},
+            {"local_id": "mel-06", "category": "melodic", "review_status": "unreviewed", "custom_legacy": "candidate metadata"},
         ]
         self._write_csv("runner-primary/human_review.csv", original_fields, original_rows)
         self.review_path = self.root / "runner-primary/human_review.csv"
@@ -102,6 +108,12 @@ class ReviewServerTests(unittest.TestCase):
         }
         return {"id": "dru-01", "strategies": {"transient": values, "hybrid": values}, "preferredStrategy": "Equal"}
 
+    @classmethod
+    def _evaluation_for(cls, sample_id: str) -> dict[str, object]:
+        payload = cls._evaluation()
+        payload["id"] = sample_id
+        return payload
+
     def test_queue_contains_only_accepted_primary_and_reports_exact_frames(self) -> None:
         samples = self.store.list_samples()
         self.assertEqual([sample["id"] for sample in samples], ["dru-01"])
@@ -123,6 +135,22 @@ class ReviewServerTests(unittest.TestCase):
         self.assertEqual(rows["dru-01"]["custom_legacy"], "retain")
         self.assertEqual(rows["dru-02"]["custom_legacy"], "reserve")
         self.assertEqual(self.store.list_samples()[0]["review"]["strategies"]["transient"]["overall_quality"], "4")
+
+    def test_candidate_mode_lists_only_unreviewed_reserves_with_proposed_metadata(self) -> None:
+        candidate_store = ReviewStore(self.root, include_unreviewed_reserves=True)
+        samples = candidate_store.list_samples()
+        self.assertEqual([sample["id"] for sample in samples], ["mel-06"])
+        self.assertEqual(samples[0]["sourceStatus"], "unreviewed")
+        self.assertEqual(samples[0]["classificationConfidence"], "low")
+        self.assertEqual(samples[0]["subcategory"], "synth loop candidate")
+        self.assertEqual(candidate_store.audio_path("mel-06"), (self.root / "pcm-primary/mel-06.wav").resolve())
+        with self.assertRaises((ReviewError, FileNotFoundError)):
+            candidate_store.audio_path("dru-01")
+        saved = candidate_store.save_review(self._evaluation_for("mel-06"))
+        self.assertEqual(saved["status"], "reviewed")
+        _, rows = self._read_csv()
+        self.assertEqual(rows["mel-06"]["custom_legacy"], "candidate metadata")
+        self.assertEqual(rows["dru-01"]["comments"], "keep this note")
 
     def test_invalid_rating_does_not_modify_existing_csv(self) -> None:
         before = self.review_path.read_bytes()

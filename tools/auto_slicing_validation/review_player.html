@@ -142,7 +142,8 @@
   function renderMetadata(sample) {
     $('sampleName').textContent = sample.filename || sample.id;
     $('metadata').replaceChildren();
-    const items = [sample.category, sample.durationSeconds === undefined ? 'duration unavailable' : `${sample.durationSeconds.toFixed(3)} s`, sample.sampleRate ? `${sample.sampleRate.toLocaleString()} Hz` : 'sample rate unavailable', sample.channels ? `${sample.channels} channel${sample.channels === 1 ? '' : 's'}` : 'channels unavailable', sample.frames ? `${sample.frames.toLocaleString()} frames` : 'frames unavailable', sample.pcmFilename ? `local PCM: ${sample.pcmFilename}` : '', `source status: ${sample.review?.sourceStatus || 'accepted'}`].filter(Boolean);
+    const categoryLabel = sample.sourceStatus === 'unreviewed' ? `proposed category: ${sample.category} (unconfirmed)` : sample.category;
+    const items = [categoryLabel, sample.subcategory, sample.classificationConfidence ? `classification confidence: ${sample.classificationConfidence}` : '', sample.durationSeconds === undefined ? 'duration unavailable' : `${sample.durationSeconds.toFixed(3)} s`, sample.sampleRate ? `${sample.sampleRate.toLocaleString()} Hz` : 'sample rate unavailable', sample.channels ? `${sample.channels} channel${sample.channels === 1 ? '' : 's'}` : 'channels unavailable', sample.frames ? `${sample.frames.toLocaleString()} frames` : 'frames unavailable', sample.pcmFilename ? `local PCM: ${sample.pcmFilename}` : '', `source status: ${sample.sourceStatus || 'accepted'}`].filter(Boolean);
     for (const value of items) { const pill = document.createElement('span'); pill.className = 'pill'; pill.textContent = value; $('metadata').append(pill); }
   }
   function renderRatingForm() {
@@ -340,7 +341,7 @@
       const response = await fetch('/api/samples'); const payload = await response.json(); if (!response.ok) throw new Error(payload.error || 'Could not load local sample list.');
       samples = payload.samples || [];
       if (!samples.length) throw new Error('No accepted primary candidates are available in the local manifest.');
-      for (const sample of samples) { sample.review ||= {strategies:{transient:{},hybrid:{}},preferredStrategy:'',status:'unreviewed'}; sample.review.sourceStatus = 'accepted'; }
+      for (const sample of samples) { sample.review ||= {strategies:{transient:{},hybrid:{}},preferredStrategy:'',status:'unreviewed'}; sample.review.sourceStatus = sample.sourceStatus || 'accepted'; }
       $('categoryFilter').addEventListener('change', renderQueue); $('statusFilter').addEventListener('change', renderQueue);
       $('waveform').addEventListener('click', event => { const sample=currentSample(); if(!sample) return; const rect=event.currentTarget.getBoundingClientRect(); const frame=Math.min(sample.frames-1,Math.max(0,Math.floor((event.clientX-rect.left)/rect.width*sample.frames))); const plan=currentPlan(reviewStrategy); if(!plan) return; const index=plan.slices.findIndex(slice=>frame>=slice.startFrame&&frame<slice.endFrame); if(index>=0) selectSlice(index); });
       document.querySelectorAll('[data-mode]').forEach(button=>button.addEventListener('click',()=>setMode(button.dataset.mode)));

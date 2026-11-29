@@ -139,8 +139,13 @@ class ReviewStore:
         "evaluation_status",
     ]
 
-    def __init__(self, results_root: Path = DEFAULT_RESULTS_ROOT):
+    def __init__(
+        self,
+        results_root: Path = DEFAULT_RESULTS_ROOT,
+        include_unreviewed_reserves: bool = False,
+    ):
         self.root = results_root.resolve()
+        self.include_unreviewed_reserves = include_unreviewed_reserves
         self.manifest_path = self.root / "pcm-primary/manifest.pcm.local.csv"
         self.candidates_path = self.root / "curated_candidates.csv"
         self.review_path = self.root / "runner-primary/human_review.csv"
@@ -150,19 +155,22 @@ class ReviewStore:
         manifest_fields, manifest_rows = _csv_rows(self.manifest_path)
         candidate_fields, candidate_rows = _csv_rows(self.candidates_path)
         del manifest_fields, candidate_fields
-        accepted = {
+        candidate_role = "reserve" if self.include_unreviewed_reserves else "primary"
+        candidate_status = "unreviewed" if self.include_unreviewed_reserves else "accepted"
+        candidates = {
             row["id"]: row
             for row in candidate_rows
-            if row.get("selection_role") == "primary" and row.get("review_status") == "accepted"
+            if row.get("selection_role") == candidate_role
+            and row.get("review_status") == candidate_status
         }
         queue: list[dict[str, str]] = []
         seen: set[str] = set()
         for row in manifest_rows:
             sample_id = _safe_id(row.get("local_id", ""))
-            candidate = accepted.get(sample_id)
+            candidate = candidates.get(sample_id)
             if candidate is None or sample_id in seen:
                 continue
-            if row.get("review_status") != "accepted":
+            if row.get("review_status") != candidate_status:
                 continue
             expected = (self.root / "pcm-primary" / f"{sample_id}.wav").resolve()
             supplied = Path(row.get("relative_path", "")).resolve()
@@ -174,6 +182,8 @@ class ReviewStore:
                 "category": row.get("category", ""),
                 "filename": candidate.get("filename") or expected.name,
                 "sourceStatus": row.get("review_status", "accepted"),
+                "classificationConfidence": candidate.get("classification_confidence", ""),
+                "subcategory": candidate.get("proposed_subcategory", ""),
                 "path": str(expected),
             })
         return queue
@@ -221,6 +231,9 @@ class ReviewStore:
                 "id": sample_id,
                 "category": queue_row["category"],
                 "filename": queue_row["filename"],
+                "sourceStatus": queue_row["sourceStatus"],
+                "classificationConfidence": queue_row["classificationConfidence"],
+                "subcategory": queue_row["subcategory"],
                 "pcmFilename": wav_path.name,
                 "sampleRate": sample_rate,
                 "channels": channels,
@@ -241,6 +254,9 @@ class ReviewStore:
                 "id": sample_id,
                 "category": queue_row["category"],
                 "filename": wav_path.name,
+                "sourceStatus": queue_row["sourceStatus"],
+                "classificationConfidence": queue_row["classificationConfidence"],
+                "subcategory": queue_row["subcategory"],
                 "pcmFilename": wav_path.name,
                 "error": str(error),
                 "review": self._review_payload(reviews.get(sample_id, {})),
@@ -275,7 +291,7 @@ class ReviewStore:
         sample_id = _safe_id(sample_id)
         queue_ids = {row["id"] for row in self._queue()}
         if sample_id not in queue_ids:
-            raise FileNotFoundError("Sample is not in the accepted primary queue.")
+            raise FileNotFoundError("Sample is not in the active local review queue.")
         path = (self.root / "pcm-primary" / f"{sample_id}.wav").resolve()
         if path.parent != (self.root / "pcm-primary").resolve() or not path.is_file():
             raise FileNotFoundError("PCM file is not available.")
@@ -310,7 +326,7 @@ class ReviewStore:
     def save_review(self, payload: dict[str, Any]) -> dict[str, Any]:
         sample_id = _safe_id(str(payload.get("id", "")))
         if sample_id not in {row["id"] for row in self._queue()}:
-            raise ReviewError("Only accepted primary candidates can be reviewed here.")
+            raise ReviewError("Only candidates in the active local review queue can be reviewed here.")
         ratings = payload.get("strategies")
         if not isinstance(ratings, dict) or any(key not in STRATEGIES for key in ratings):
             raise ReviewError("Review must include Transient and/or Hybrid fields.")
@@ -496,17 +512,23 @@ def make_handler(store: ReviewStore):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--results-root", type=Path, default=DEFAULT_RESULTS_ROOT)
+    parser.add_argument(
+        "--include-unreviewed-reserves",
+        action="store_true",
+        help="Review the isolated reserve-candidate corpus at --results-root.",
+    )
     args = parser.parse_args()
     if not 0 < args.port < 65536:
         parser.error("--port must be between 1 and 65535")
-    store = ReviewStore()
+    store = ReviewStore(args.results_root, include_unreviewed_reserves=args.include_unreviewed_reserves)
     # Fail early with a clear message when results are not prepared.
     queue = store._queue()
     if not queue:
-        raise SystemExit("No accepted primary PCM manifest rows were found under results/corpus-curation.")
+        raise SystemExit("No eligible local PCM manifest rows were found under --results-root.")
     server = ReviewHTTPServer(("127.0.0.1", args.port), store)
     print(f"Human Listening Evaluation Player: http://127.0.0.1:{server.server_port}")
-    print(f"Loaded {len(queue)} accepted primary candidates. Press Ctrl+C to stop.")
+    print(f"Loaded {len(queue)} candidates for this review pool. Press Ctrl+C to stop.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

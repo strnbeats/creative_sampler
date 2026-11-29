@@ -134,6 +134,8 @@ FLAC, MP3, OGG, M4A и отдельные AAC-файлы в корпусе не 
 
 Повторный анализ C.6 подтвердил, что пять Reject возникают по разным причинам: четыре fallback из-за слабой значимости событий и один noFeasibleSplit из-за единственного кандидата рядом с началом. PCM подтверждает начальную тишину в voc-04; в mel-02 click не локализован между исходным PCM, raw-range preview и production voice. Все 15 файлов повторно прошли Offline Runner без изменения числа slices. Алгоритмы не изменялись, поскольку ослабление порогов или подавление начальной границы не обосновано без reference boundaries. Подробности приведены в [AUTO_SLICING_QUALITY_IMPROVEMENTS.md](AUTO_SLICING_QUALITY_IMPROVEMENTS.md).
 
+В C.7 декодированы и обработаны ещё 29 локальных reserve-кандидатов: 10 Drum, 10 Melodic и 9 Vocal/voice-like. Все 58 планов валидны, но категории и loop-статусы этих файлов не подтверждены человеком. На этой партии 25 Beat Grid unreliable, 3 ambiguous и 1 insufficient; reliable сеток и grid-assisted границ нет, поэтому Transient/Hybrid совпали на всех 29 файлах. Для отдельного прослушивания подготовлен review pool, не связанный с оценками прежних 15. Click в `mel-02` вероятно возникает при raw-range воспроизведении слайса без огибающей: у проверенного края signal level около 0,261, а исходный локальный межкадровый скачок около 0,00173; production `SliceVoice` не проверен захватом PCM, так что причина пока не доказана полностью. Подробности, варианты A–D и команда запуска review pool описаны в [AUTO_SLICING_DIAGNOSTIC_EXPERIMENTS.md](AUTO_SLICING_DIAGNOSTIC_EXPERIMENTS.md).
+
 ## 8. Запуск
 
 ```sh
