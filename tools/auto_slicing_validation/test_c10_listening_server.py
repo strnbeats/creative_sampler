@@ -37,6 +37,36 @@ class C10ListeningServerTests(unittest.TestCase):
                 self.assertEqual(plan["sliceCount"], len(boundaries) - 1)
                 self.assertTrue(all(left < right for left, right in zip(boundaries, boundaries[1:])))
 
+    def test_default_ab_plans_have_distinct_boundaries_in_all_cases(self):
+        for sample_id, case in self.dataset.items():
+            with self.subTest(sample_id=sample_id):
+                baseline = case["plans"]["baseline"]
+                alternate = case["plans"]["sensitivity_0_75"]
+                self.assertNotEqual(baseline["boundaries"], alternate["boundaries"])
+                self.assertNotEqual(baseline["sliceCount"], alternate["sliceCount"])
+                self.assertEqual(baseline["boundaries"][0], alternate["boundaries"][0])
+                self.assertEqual(baseline["boundaries"][-1], alternate["boundaries"][-1])
+
+    def test_player_playback_routes_each_side_through_its_selected_plan(self):
+        player = UI_FILE.read_text(encoding="utf-8")
+        # Keep the browser-side playback contract explicit: sequence A/B must
+        # start from that side's selected plan and continue within that plan;
+        # individual-slice playback must use the matching plan and selection.
+        self.assertIn(
+            'async function playSequence(which){const p=plan(which);if(p?.slices.length)'
+            'await startSegment("plan",$("plan"+which).value,0,p.slices[0].startFrame,p.slices[0].endFrame,true)}',
+            player,
+        )
+        self.assertIn(
+            'const next=index+1,items=state.case.plans[planName].slices;',
+            player,
+        )
+        self.assertIn(
+            'async function playSelected(which){const p=plan(which),i=state.selected[which],s=p?.slices[i];'
+            'if(s)await startSegment("plan",$("plan"+which).value,i,s.startFrame,s.endFrame,false)}',
+            player,
+        )
+
     def test_comparison_decisions_are_upserted_without_losing_other_pairs(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "c10-listening-decisions.csv"
