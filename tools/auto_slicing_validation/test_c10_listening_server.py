@@ -1,0 +1,133 @@
+import csv
+import json
+import tempfile
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from c10_listening_server import (
+    C10Error, CHOICES, DECISIONS_FILE, DecisionStore, SAMPLE_IDS,
+    UI_FILE, load_dataset, make_handler,
+)
+
+
+class C10ListeningServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dataset = load_dataset()
+
+    def test_pcm_identity_and_saved_plan_variants_match_for_three_cases(self):
+        self.assertEqual(tuple(self.dataset), SAMPLE_IDS)
+        expected_variants = {
+            "mel-12": {"baseline", "penalty_none", "sensitivity_0_75", "sensitivity_0_90"},
+            "voc-13": {"baseline", "sensitivity_0_75"},
+            "mel-06": {"baseline", "sensitivity_0_65", "sensitivity_0_75", "sensitivity_0_90"},
+        }
+        for sample_id, case in self.dataset.items():
+            self.assertEqual(case["plans"].keys(), expected_variants[sample_id])
+            self.assertEqual(len(case["contentHash"]), len("dual64:") + 32)
+            self.assertEqual(case["bitsPerSample"], 24)
+            for plan in case["plans"].values():
+                boundaries = plan["boundaries"]
+                self.assertEqual(boundaries[0], 0)
+                self.assertEqual(boundaries[-1], case["frames"])
+                self.assertEqual(plan["sliceCount"], len(boundaries) - 1)
+                self.assertTrue(all(left < right for left, right in zip(boundaries, boundaries[1:])))
+
+    def test_comparison_decisions_are_upserted_without_losing_other_pairs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "c10-listening-decisions.csv"
+            store = DecisionStore(path)
+            first = store.save({
+                "sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_75",
+                "choice": CHOICES[0], "comments": "attack clean; keep the phrase",
+            }, self.dataset)
+            store.save({
+                "sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_90",
+                "choice": CHOICES[4], "comments": "unclear",
+            }, self.dataset)
+            updated = store.save({
+                "sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_75",
+                "choice": CHOICES[2], "comments": "both usable",
+            }, self.dataset)
+            rows = store.list()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(updated["comparison_id"], first["comparison_id"])
+            self.assertEqual(next(r for r in rows if r["comparison_id"] == first["comparison_id"])["choice"], CHOICES[2])
+            with path.open(newline="", encoding="utf-8") as stream:
+                persisted = list(csv.DictReader(stream))
+            self.assertEqual(len(persisted), 2)
+            self.assertEqual(persisted[0]["comments"], "both usable")
+
+    def test_unknown_sample_plan_choice_and_same_plan_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = DecisionStore(Path(temp) / "review.csv")
+            attempts = [
+                {"sampleId": "../mel-12", "planA": "baseline", "planB": "sensitivity_0_75", "choice": CHOICES[0]},
+                {"sampleId": "mel-12", "planA": "baseline", "planB": "../../outside", "choice": CHOICES[0]},
+                {"sampleId": "mel-12", "planA": "baseline", "planB": "baseline", "choice": CHOICES[0]},
+                {"sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_75", "choice": "Accept"},
+            ]
+            for payload in attempts:
+                with self.subTest(payload=payload), self.assertRaises(C10Error):
+                    store.save(payload, self.dataset)
+            self.assertFalse(store.path.exists())
+
+    def test_approximate_times_are_saved_only_as_provisional_ranges(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = DecisionStore(Path(temp) / "decisions.csv")
+            row = store.save({
+                "sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_75",
+                "choice": CHOICES[4], "comments": "", "approxBoundaryTimesSeconds": [0.8, 1.7],
+            }, self.dataset)
+            ranges = json.loads(row["provisional_reference_ranges_json"])
+            self.assertEqual(len(ranges), 2)
+            self.assertTrue(all(r["confirmationStatus"] == "provisional" for r in ranges))
+            self.assertTrue(all(r["provenance"]["kind"] == "user" for r in ranges))
+            self.assertEqual(ranges[0]["preferredFrame"], 35280)
+            with self.assertRaises(C10Error):
+                store.save({
+                    "sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_75",
+                    "choice": CHOICES[4], "approxBoundaryTimesSeconds": [3.75],
+                }, self.dataset)
+
+    def test_local_api_exposes_only_fixed_samples_and_audio_ids(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = DecisionStore(Path(temp) / "decisions.csv")
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.dataset, store, UI_FILE))
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                cases = json.loads(urlopen(base + "/api/samples", timeout=3).read())
+                self.assertEqual([case["id"] for case in cases], list(SAMPLE_IDS))
+                self.assertTrue(all("audioPath" not in case for case in cases))
+                sample = json.loads(urlopen(base + "/api/case?id=mel-12", timeout=3).read())
+                self.assertEqual(sample["plans"]["sensitivity_0_75"]["boundaries"], [0, 46768, 61948, 129532, 165375])
+                audio = urlopen(base + "/api/audio?id=mel-12", timeout=3)
+                self.assertEqual(audio.headers.get_content_type(), "audio/wav")
+                self.assertTrue(audio.read(4).startswith(b"RIFF"))
+                request = Request(
+                    base + "/api/decision",
+                    data=json.dumps({"sampleId": "mel-12", "planA": "baseline", "planB": "sensitivity_0_75",
+                                     "choice": CHOICES[0], "comments": "HTTP save"}).encode(),
+                    headers={"Content-Type": "application/json"}, method="POST",
+                )
+                saved = json.loads(urlopen(request, timeout=3).read())
+                self.assertTrue(saved["saved"])
+                self.assertTrue(store.path.is_file())
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base + "/api/audio?id=../runner-primary/mel-12/result.json", timeout=3)
+                error.exception.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+        self.assertNotEqual(DECISIONS_FILE, Path("tests/fixtures/auto_slicing/results/corpus-curation/runner-primary/human_review.csv").resolve())
+
+
+if __name__ == "__main__":
+    unittest.main()

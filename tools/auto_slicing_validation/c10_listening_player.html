@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>C.10 · Boundary Listening Lab</title>
+  <style>
+    :root{color-scheme:dark;--bg:#161818;--panel:#202323;--panel2:#252929;--line:#414746;--text:#eee9dd;--muted:#aaa99f;--copper:#d39467;--mint:#8dc8b7;--gold:#eadbb5;--danger:#e2a17f;--focus:#f0c9a4}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 52% -24%,#343836 0,transparent 55%),var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    button,select,textarea,input[type=text]{font:inherit;color:inherit}button,select,input[type=text]{background:#2c3230;border:1px solid #505653;border-radius:8px;padding:9px 12px}button{cursor:pointer;transition:border-color .15s,background .15s}button:hover,select:hover{border-color:var(--copper)}button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}button.primary{background:#604634;border-color:#9c704e}button:disabled{opacity:.45;cursor:not-allowed}
+    .shell{max-width:1280px;margin:0 auto;padding:22px 24px 40px}.header{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;border-bottom:1px solid var(--line);padding-bottom:18px}.eyebrow,.label{font:10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.13em;text-transform:uppercase;color:var(--copper)}h1{font-size:24px;letter-spacing:.015em;font-weight:520;margin:5px 0 4px}.subtitle{color:var(--muted);max-width:660px}.local-badge{border:1px solid var(--line);padding:7px 10px;border-radius:20px;color:var(--mint);white-space:nowrap;font:11px ui-monospace,monospace}
+    .topbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:18px 0}.sample-button{min-width:105px}.sample-button.active{background:#5a4331;border-color:var(--copper)}.meta{margin-left:auto;color:var(--muted);font-size:12px}.notice{padding:10px 13px;border-left:2px solid var(--copper);background:#292725;color:#d4c9b7;border-radius:0 8px 8px 0;font-size:12px;margin-bottom:16px}
+    .wave-card,.plan-card,.review-card{background:linear-gradient(145deg,#242827,#1d2120);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px #0002}.wave-card{padding:14px 16px 10px}.wave-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}.wave-head strong{font-weight:500}.legend{display:flex;gap:16px;color:var(--muted);font-size:11px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}.dot.a{background:var(--copper)}.dot.b{background:var(--mint)}.dot.shared{background:var(--gold)}canvas{display:block;width:100%;height:190px;cursor:crosshair}.wave-foot{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;padding-top:5px}.boundary-summary{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}.chip{font-size:11px;color:#d5d1c8;background:#303533;border:1px solid #454b48;padding:4px 8px;border-radius:20px}.chip.warn{color:#e2c4a9;border-color:#71553f}
+    .plans{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}.plan-card{padding:14px}.plan-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.plan-name{font-weight:560}.plan-tag{font:10px ui-monospace,monospace;color:var(--muted);padding:4px 7px;border:1px solid var(--line);border-radius:6px}.plan-select{display:flex;gap:8px;align-items:center}.plan-select select{flex:1;min-width:0}.params{font:11px/1.7 ui-monospace,monospace;color:var(--muted);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;margin:10px 0}.slice-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:6px;max-height:218px;overflow:auto}.slice{background:#292e2c;border:1px solid #414744;border-radius:7px;text-align:left;padding:7px 9px;font-size:11px}.slice.selected{border-color:var(--focus);background:#42392f}.slice b{font-weight:600}.slice small{display:block;color:var(--muted);font:10px ui-monospace,monospace;margin-top:3px}.plan-actions{display:flex;gap:7px;margin-top:10px}.plan-actions button{font-size:11px;padding:7px 10px}
+    .review-card{margin-top:14px;padding:16px}.review-top{display:flex;justify-content:space-between;gap:14px;align-items:center}.review-top h2{font-size:16px;font-weight:520;margin:0}.review-form{display:grid;grid-template-columns:minmax(270px,.95fr) 1.5fr;gap:18px;margin-top:12px}.choices{display:grid;gap:7px}.choice{display:flex;gap:9px;align-items:center;color:#ddd8cd;padding:4px 0;cursor:pointer}.choice input{accent-color:var(--copper)}textarea{width:100%;min-height:116px;resize:vertical;background:#191d1c;border:1px solid #454b48;border-radius:8px;padding:10px}.approx{margin-top:12px}.approx input{width:100%;margin-top:6px}.approx small{display:block;color:var(--muted);font-size:10px;margin-top:5px}.form-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}.save-state{font-size:12px;color:var(--mint)}.footer-note{color:var(--muted);font-size:11px;margin-top:14px}.error{color:#f1a78c}
+    @media(max-width:760px){.shell{padding:15px 12px 28px}.header{display:block}.local-badge{display:inline-block;margin-top:10px}.plans,.review-form{grid-template-columns:1fr}.meta{margin-left:0;width:100%}.topbar{align-items:stretch}.sample-button{flex:1}canvas{height:150px}.legend{gap:8px}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="header">
+      <div><div class="eyebrow">Creative Sampler · C.10</div><h1>Boundary Listening Lab</h1><div class="subtitle">Сравнение сохранённых планов нарезки на одном и том же PCM. Это экспериментальный просмотр, ни один вариант не выбран системой как лучший.</div></div>
+      <div class="local-badge">LOCAL · 127.0.0.1</div>
+    </header>
+    <nav class="topbar" id="sampleNav" aria-label="Samples"></nav>
+    <div class="notice">Категории предварительные. Увеличение числа slices само по себе не означает улучшение. Сравнения сохраняются отдельно от прежних оценок Auto Slicing.</div>
+    <section class="wave-card">
+      <div class="wave-head"><strong id="sampleTitle">Загрузка sample…</strong><div class="legend"><span><i class="dot a"></i>План A</span><span><i class="dot b"></i>План B</span><span><i class="dot shared"></i>Совпадают</span></div></div>
+      <canvas id="waveform" aria-label="Source waveform and slice boundaries"></canvas>
+      <div class="wave-foot"><span>0 frames</span><span id="playPosition">позиция 0.000 s</span><span id="sourceEnd">0 frames</span></div>
+      <div class="boundary-summary" id="boundarySummary"><span id="comparisonChip" class="chip"></span></div>
+    </section>
+    <div class="plan-actions" style="margin-top:12px">
+      <button class="primary" id="playOriginal">▶ Original</button><button id="playA">▶ Вся последовательность A</button><button id="playB">▶ Вся последовательность B</button><button id="pausePlay">Ⅱ Pause</button><button id="stopPlay">■ Stop</button>
+      <span id="loadState" class="meta">PCM…</span>
+    </div>
+    <section class="plans">
+      <article class="plan-card"><div class="plan-head"><span class="plan-name">План A</span><span class="plan-tag">A</span></div><div class="plan-select"><select id="planA" aria-label="План A"></select></div><div class="params" id="paramsA"></div><div class="slice-list" id="slicesA"></div><div class="plan-actions"><button id="playSliceA">▶ выбранный slice A</button></div></article>
+      <article class="plan-card"><div class="plan-head"><span class="plan-name">План B</span><span class="plan-tag">B</span></div><div class="plan-select"><select id="planB" aria-label="План B"></select></div><div class="params" id="paramsB"></div><div class="slice-list" id="slicesB"></div><div class="plan-actions"><button id="playSliceB">▶ выбранный slice B</button></div></article>
+    </section>
+    <section class="review-card">
+      <div class="review-top"><h2>Ваше сравнение</h2><span id="reviewProgress" class="chip">Нет сохранённого решения для этой пары</span></div>
+      <div class="review-form">
+        <div class="choices" id="choices"></div>
+        <div><div class="label" style="margin-bottom:7px">Короткий комментарий — необязательно</div><textarea id="comments" maxlength="2000" placeholder="Что слышно в атаках, хвостах или музыкальной фразе? Не нужно отмечать точные frame positions."></textarea><div class="approx"><div class="label">Примерные границы — необязательно</div><input type="text" id="approxTimes" placeholder="Например: 0.82, 1.65" autocomplete="off"><small>Введите секунды через запятую, только если сами хотите отметить ориентиры. Они сохранятся как предварительные диапазоны ±50 мс, не как подтверждённые эталоны.</small></div></div>
+      </div>
+      <div class="form-bottom"><span class="save-state" id="saveState">Решения ещё не сохранены</span><button class="primary" id="saveDecision" disabled>Сохранить сравнение</button></div>
+      <div class="footer-note">Решения хранятся в локальном <code>c10-listening-decisions.csv</code>. Предыдущие human review CSV не читаются и не перезаписываются.</div>
+    </section>
+    <p id="error" class="error" role="alert"></p>
+  </main>
+  <script>
+    const state={samples:[],case:null,buffer:null,context:null,source:null,playback:null,paused:null,frameNow:0,selected:{A:0,B:0},decisions:[],raf:0};
+    const choices=["A better","B better","Both acceptable","Both unsatisfactory","Difference unclear"];
+    const choiceLabels={"A better":"Вариант A лучше","B better":"Вариант B лучше","Both acceptable":"Оба приемлемы","Both unsatisfactory":"Оба неудовлетворительны","Difference unclear":"Разница неочевидна"};
+    const preferredOrder={"mel-12":["baseline","penalty_none","sensitivity_0_75","sensitivity_0_90"],"voc-13":["baseline","sensitivity_0_75"],"mel-06":["baseline","sensitivity_0_65","sensitivity_0_75","sensitivity_0_90"]};
+    const $=id=>document.getElementById(id); const canvas=$("waveform"),ctx=canvas.getContext("2d");
+    function showError(message){$("error").textContent=message||""}
+    function pretty(id){return id.toUpperCase().replace("-","–")}
+    function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]))}
+    function planNames(){return Object.keys(state.case?.plans||{})}
+    function plan(which){return state.case?.plans[$("plan"+which).value]}
+    async function load(){
+      try{
+        state.samples=await fetch("/api/samples").then(r=>{if(!r.ok)throw Error("Не удалось загрузить список samples.");return r.json()});
+        $("sampleNav").innerHTML=state.samples.map(s=>`<button class="sample-button" data-id="${esc(s.id)}">${esc(pretty(s.id))}</button>`).join("");
+        $("sampleNav").querySelectorAll("button").forEach(b=>b.onclick=()=>loadSample(b.dataset.id));
+        choices.forEach((value,i)=>{$("choices").insertAdjacentHTML("beforeend",`<label class="choice"><input type="radio" name="decision" value="${esc(value)}"><span>${esc(choiceLabels[value])}</span></label>`)});
+        $("planA").onchange=()=>{state.selected.A=0;renderPlans();loadDecision()}; $("planB").onchange=()=>{state.selected.B=0;renderPlans();loadDecision()};
+        $("playOriginal").onclick=()=>playOriginal(); $("playA").onclick=()=>playSequence("A"); $("playB").onclick=()=>playSequence("B");
+        $("playSliceA").onclick=()=>playSelected("A"); $("playSliceB").onclick=()=>playSelected("B"); $("pausePlay").onclick=pauseOrResume; $("stopPlay").onclick=()=>stopPlayback(true);
+        $("saveDecision").onclick=saveDecision; $("choices").onchange=()=>updateSaveButton();
+        canvas.onclick=selectByWaveClick; window.addEventListener("resize",drawWaveform);
+        await loadSample(state.samples[0].id);
+      }catch(e){showError(e.message)}
+    }
+    async function loadSample(id){
+      showError(""); stopPlayback(true); state.case=null;state.buffer=null;state.selected={A:0,B:0};$("loadState").textContent="Проверка PCM…";
+      try{
+        const [data,audio,decisions]=await Promise.all([
+          fetch(`/api/case?id=${encodeURIComponent(id)}`).then(r=>{if(!r.ok)throw Error("Case JSON недоступен.");return r.json()}),
+          fetch(`/api/audio?id=${encodeURIComponent(id)}`).then(r=>{if(!r.ok)throw Error("PCM WAV недоступен.");return r.arrayBuffer()}),
+          fetch("/api/decisions").then(r=>{if(!r.ok)throw Error("Не удалось прочитать C.10 CSV.");return r.json()})
+        ]);
+        state.case=data;state.decisions=decisions;
+        const AudioCtx=window.AudioContext||window.webkitAudioContext; if(!AudioCtx)throw Error("Браузер не поддерживает Web Audio API.");
+        state.context=state.context||new AudioCtx(); state.buffer=await state.context.decodeAudioData(audio);
+        if(state.buffer.length!==data.frames||state.buffer.sampleRate!==data.sampleRateHz||state.buffer.numberOfChannels!==data.channels)throw Error("Декодированный WAV не совпал с проверенной геометрией PCM.");
+        renderNav();renderCase();renderPlans();loadDecision();drawWaveform();$("loadState").textContent=`PCM проверен · ${data.bitsPerSample}-bit WAV`;
+      }catch(e){$("loadState").textContent="Ошибка загрузки";showError(`${pretty(id)}: ${e.message}`)}
+    }
+    function renderNav(){document.querySelectorAll(".sample-button").forEach(b=>b.classList.toggle("active",b.dataset.id===state.case.id))}
+    function renderCase(){const c=state.case;const duplicateCount=Object.keys(c.equivalentPlanAliases||{}).length;$("sampleTitle").textContent=`${pretty(c.id)} · ${c.categoryProposal} (предварительно)`;$("sourceEnd").textContent=`${c.frames.toLocaleString()} frames · ${c.durationSeconds.toFixed(3)} s`;$("boundarySummary").innerHTML=`<span class="chip">${c.sampleRateHz.toLocaleString()} Hz</span><span class="chip">${c.channels} ch</span><span class="chip">PCM identity verified</span><span class="chip warn">${esc(c.categoryStatus)}</span>${duplicateCount?`<span class="chip">${duplicateCount} одинаковых по границам варианта скрыто</span>`:""}<span id="comparisonChip" class="chip"></span>`}
+    function renderPlans(){if(!state.case)return;const names=preferredOrder[state.case.id].filter(n=>state.case.plans[n]);
+      for(const which of ["A","B"]){const select=$("plan"+which),prior=select.value;select.innerHTML=names.map(n=>`<option value="${esc(n)}">${esc(state.case.plans[n].label)}</option>`).join("");select.value=names.includes(prior)?prior:(which==="A"?"baseline":"sensitivity_0_75");
+        const p=plan(which),params=p.params||{};$("params"+which).textContent=`${p.sliceCount} slices · sensitivity ${p.sensitivity.toFixed(2)} · threshold ${p.threshold.toFixed(5)} · cut penalty ${p.cutPenalty.toFixed(4)} · eligible ${p.eventCounts.eligible??"—"} · fallback ${p.fallback||"none"}`;
+        $("slices"+which).innerHTML=p.slices.map((s,i)=>`<button class="slice ${state.selected[which]===i?"selected":""}" data-index="${i}"><b>Slice ${String(i+1).padStart(2,"0")}</b><small>${s.durationSeconds.toFixed(3)} s · [${s.startFrame}, ${s.endFrame})</small></button>`).join("");
+        $("slices"+which).querySelectorAll("button").forEach(b=>b.onclick=()=>{state.selected[which]=Number(b.dataset.index);renderPlans();drawWaveform()});
+      }
+      compareSummary();drawWaveform();updateSaveButton();
+    }
+    function compareSummary(){const a=plan("A"),b=plan("B");if(!a||!b)return;const aa=new Set(a.boundaries.slice(1,-1)),bb=new Set(b.boundaries.slice(1,-1));let shared=0;for(const x of aa)if(bb.has(x))shared++;$("comparisonChip").textContent=`A/B: ${shared} общих · ${aa.size-shared} только A · ${bb.size-shared} только B`}
+    function comparisonId(){return `${state.case.id}|${$("planA").value}|${$("planB").value}`}
+    function loadDecision(){if(!state.case)return;const row=state.decisions.find(r=>r.comparison_id===comparisonId());const refs=state.decisions.find(r=>r.sample_id===state.case.id&&r.provisional_reference_ranges_json&&r.provisional_reference_ranges_json!=="[]");let times=[];try{times=JSON.parse(refs?.provisional_reference_ranges_json||"[]").map(r=>(r.preferredFrame/state.case.sampleRateHz).toFixed(3))}catch{}$("approxTimes").value=times.join(", ");document.querySelectorAll('input[name="decision"]').forEach(input=>input.checked=!!row&&input.value===row.choice);$("comments").value=row?.comments||"";$("reviewProgress").textContent=row?`Сохранено · ${new Date(row.updated_at_utc).toLocaleString()}: ${choiceLabels[row.choice]||row.choice}`:"Нет сохранённого решения для этой пары";$("saveState").textContent=row?"Можно изменить и сохранить это решение снова":"Выберите одно решение после прослушивания";updateSaveButton()}
+    function updateSaveButton(){$("saveDecision").disabled=!document.querySelector('input[name="decision"]:checked')||!state.case||$("planA").value===$("planB").value}
+    async function saveDecision(){const choice=document.querySelector('input[name="decision"]:checked')?.value;if(!choice)return;const raw=$("approxTimes").value.trim();let approximateTimesSeconds=[];if(raw){approximateTimesSeconds=raw.split(",").map(v=>Number(v.trim()));if(approximateTimesSeconds.some(v=>!Number.isFinite(v))){showError("Примерные границы должны быть числами в секундах, разделёнными запятыми.");return}}$("saveDecision").disabled=true;$("saveState").textContent="Сохраняю…";try{const response=await fetch("/api/decision",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sampleId:state.case.id,planA:$("planA").value,planB:$("planB").value,choice,comments:$("comments").value,approxBoundaryTimesSeconds})});const result=await response.json();if(!response.ok)throw Error(result.error||"Ошибка сохранения");const old=state.decisions.findIndex(r=>r.comparison_id===result.decision.comparison_id);if(old>=0)state.decisions[old]=result.decision;else state.decisions.push(result.decision);loadDecision();$("saveState").textContent="Сравнение сохранено в локальный CSV"}catch(e){$("saveState").textContent=e.message;showError(e.message)}finally{updateSaveButton()}}
+    function drawWaveform(){if(!state.buffer||!state.case)return;const dpr=window.devicePixelRatio||1,rect=canvas.getBoundingClientRect();canvas.width=Math.max(1,Math.floor(rect.width*dpr));canvas.height=Math.max(1,Math.floor(rect.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);const w=rect.width,h=rect.height,mid=h/2;ctx.clearRect(0,0,w,h);ctx.fillStyle="#171b1a";ctx.fillRect(0,0,w,h);ctx.strokeStyle="#333a37";ctx.lineWidth=1;for(let i=1;i<8;i++){const x=w*i/8;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(w,mid);ctx.stroke();
+      const data=state.buffer.getChannelData(0),bins=Math.max(1,Math.floor(w*1.5)),step=Math.ceil(data.length/bins);ctx.strokeStyle="#c9b99a";ctx.globalAlpha=.68;ctx.lineWidth=1;ctx.beginPath();for(let i=0;i<bins;i++){let min=1,max=-1;for(let j=i*step;j<Math.min(data.length,(i+1)*step);j++){const v=data[j];if(v<min)min=v;if(v>max)max=v}const x=i*w/bins;ctx.moveTo(x,mid-max*mid*.88);ctx.lineTo(x,mid-min*mid*.88)}ctx.stroke();ctx.globalAlpha=1;
+      const a=plan("A"),b=plan("B"),ax=new Set(a?.boundaries.slice(1,-1)||[]),bx=new Set(b?.boundaries.slice(1,-1)||[]);const selected=a?.slices[state.selected.A];if(selected){ctx.fillStyle="rgba(211,148,103,.09)";ctx.fillRect(selected.startFrame/state.case.frames*w,0,(selected.endFrame-selected.startFrame)/state.case.frames*w,h)}for(const frame of new Set([...ax,...bx])){const x=frame/state.case.frames*w;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);if(ax.has(frame)&&bx.has(frame)){ctx.strokeStyle="#eadbb5";ctx.lineWidth=1.7}else if(ax.has(frame)){ctx.strokeStyle="#d39467";ctx.lineWidth=1.5}else{ctx.strokeStyle="#8dc8b7";ctx.lineWidth=1.5}ctx.stroke()}
+      const active=state.frameNow;const px=active/state.case.frames*w;ctx.strokeStyle="#fff1cf";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px,0);ctx.lineTo(px,h);ctx.stroke();ctx.fillStyle="#fff1cf";ctx.beginPath();ctx.moveTo(px-5,0);ctx.lineTo(px+5,0);ctx.lineTo(px,7);ctx.fill();
+      $("playPosition").textContent=`позиция ${(active/state.case.sampleRateHz).toFixed(3)} s`;
+    }
+    function selectByWaveClick(event){if(!state.buffer||!state.case)return;const rect=canvas.getBoundingClientRect(),frame=Math.max(0,Math.min(state.case.frames-1,Math.round((event.clientX-rect.left)/rect.width*state.case.frames)));const p=plan("A"),idx=p.slices.findIndex(s=>frame>=s.startFrame&&frame<s.endFrame);if(idx>=0){state.selected.A=idx;state.frameNow=frame;renderPlans()}}
+    async function ensureAudio(){if(!state.context)state.context=new (window.AudioContext||window.webkitAudioContext)();if(state.context.state==="suspended")await state.context.resume()}
+    function stopPlayback(reset){if(state.source){state.source.onended=null;try{state.source.stop()}catch{}state.source.disconnect();state.source=null}state.playback=null;state.paused=null;if(state.raf)cancelAnimationFrame(state.raf);state.raf=0;if(reset){state.frameNow=0;$("pausePlay").textContent="Ⅱ Pause";drawWaveform()}}
+    async function startSegment(kind,planName,index,startFrame,endFrame,sequence){await ensureAudio();stopPlayback(false);const source=state.context.createBufferSource();source.buffer=state.buffer;source.connect(state.context.destination);const playback={kind,planName,index,startFrame,endFrame,sequence,source,startedAt:state.context.currentTime};state.source=source;state.playback=playback;state.paused=null;source.onended=()=>{if(state.playback!==playback)return;state.frameNow=endFrame;state.source=null;state.playback=null;if(sequence){const next=index+1,items=state.case.plans[planName].slices;if(next<items.length)startSegment("plan",planName,next,items[next].startFrame,items[next].endFrame,true);else{state.frameNow=0;drawWaveform()}}else drawWaveform()};source.start(0,startFrame/state.buffer.sampleRate,(endFrame-startFrame)/state.buffer.sampleRate);$("pausePlay").textContent="Ⅱ Pause";animatePosition()}
+    function animatePosition(){if(!state.playback)return;const p=state.playback;state.frameNow=Math.min(p.endFrame,p.startFrame+(state.context.currentTime-p.startedAt)*state.buffer.sampleRate);drawWaveform();state.raf=requestAnimationFrame(animatePosition)}
+    async function playOriginal(){if(!state.case)return;state.selected.A=0;await startSegment("original","",0,0,state.case.frames,false)}
+    async function playSequence(which){const p=plan(which);if(p?.slices.length)await startSegment("plan",$("plan"+which).value,0,p.slices[0].startFrame,p.slices[0].endFrame,true)}
+    async function playSelected(which){const p=plan(which),i=state.selected[which],s=p?.slices[i];if(s)await startSegment("plan",$("plan"+which).value,i,s.startFrame,s.endFrame,false)}
+    function pauseOrResume(){if(state.playback){const p=state.playback,at=Math.max(p.startFrame,Math.min(p.endFrame,Math.round(p.startFrame+(state.context.currentTime-p.startedAt)*state.buffer.sampleRate)));state.paused={...p,startFrame:at};p.source.onended=null;try{p.source.stop()}catch{}p.source.disconnect();state.playback=null;state.source=null;cancelAnimationFrame(state.raf);state.raf=0;state.frameNow=at;$("pausePlay").textContent="▶ Resume";drawWaveform()}else if(state.paused){const p=state.paused;startSegment(p.kind,p.planName,p.index,p.startFrame,p.endFrame,p.sequence)}}
+    load();
+  </script>
+</body>
+</html>
