@@ -1,10 +1,13 @@
 #include "SlicePlaybackEngineTests.h"
 #include "../src/ui/SliceParameterBinding.h"
 #include "../src/playback/SlicePlaybackEngine.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <thread>
 
 namespace
@@ -22,6 +25,109 @@ SampleHandle makeSample(int frames, int channels = 1, float value = 0.25f,
     metadata.fileName = "fixture.wav";
     metadata.sampleRate = sampleRate;
     metadata.channelCount = channels;
+    metadata.sampleCount = frames;
+    return std::make_shared<const SampleStorage>(std::move(audio), std::move(metadata));
+}
+
+bool writeDiagnosticWav(const juce::File& file, const juce::AudioBuffer<float>& audio,
+                        double sampleRate, int frames)
+{
+    if (file.existsAsFile())
+        return false;
+    auto stream = file.createOutputStream();
+    if (stream == nullptr)
+        return false;
+    std::unique_ptr<juce::OutputStream> output = std::move(stream);
+    auto options = juce::AudioFormatWriterOptions().withSampleRate(sampleRate)
+        .withNumChannels(audio.getNumChannels()).withBitsPerSample(24);
+    auto writer = juce::WavAudioFormat().createWriterFor(output, options);
+    return writer != nullptr && writer->writeFromAudioSampleBuffer(audio, 0, frames);
+}
+
+bool renderProductionCapture(const SampleHandle& sample, std::int64_t startFrame,
+                             std::int64_t endFrame, int noteOffFrame,
+                             const juce::File& destination, int retriggerFrame = -1)
+{
+    if (sample == nullptr || startFrame < 0 || endFrame <= startFrame
+        || endFrame > sample->audio().getNumSamples())
+        return false;
+
+    constexpr std::uint64_t sampleId = 0xc071;
+    constexpr int playbackNote = 60;
+    constexpr int blockSize = 512;
+    const auto totalFrames = static_cast<int>(endFrame - startFrame
+        + static_cast<std::int64_t>(sample->metadata().sampleRate * 0.25));
+    SliceEngine model;
+    if (!model.setSample(sampleId, sample->metadata().sampleCount))
+        return false;
+    const auto selectedSliceId = model.createSlice(startFrame, endFrame);
+    if (!selectedSliceId)
+        return false;
+    for (const auto& slice : model.slices())
+        if (!model.setMidiNote(slice.id, slice.id == *selectedSliceId ? playbackNote : 40))
+            return false;
+
+    auto snapshot = SlicePlaybackSnapshot::create(sample, sampleId, model);
+    if (snapshot == nullptr)
+        return false;
+    SlicePlaybackEngine playback;
+    playback.prepare(sample->metadata().sampleRate);
+    playback.setCurrentSampleId(sampleId);
+    if (!playback.publishSnapshot(std::move(snapshot)))
+        return false;
+
+    juce::AudioBuffer<float> rendered(sample->audio().getNumChannels(), totalFrames);
+    rendered.clear();
+    juce::AudioBuffer<float> block(sample->audio().getNumChannels(), blockSize);
+    juce::MidiBuffer midi;
+    auto renderedFrames = 0;
+    auto noteStarted = false;
+    while (renderedFrames < totalFrames)
+    {
+        const auto frames = std::min(blockSize, totalFrames - renderedFrames);
+        block.clear();
+        midi.clear();
+        if (!noteStarted)
+        {
+            midi.addEvent(juce::MidiMessage::noteOn(1, playbackNote,
+                static_cast<juce::uint8>(127)), 0);
+            noteStarted = true;
+        }
+        if (noteOffFrame >= renderedFrames && noteOffFrame < renderedFrames + frames)
+            midi.addEvent(juce::MidiMessage::noteOff(1, playbackNote), noteOffFrame - renderedFrames);
+        if (retriggerFrame >= renderedFrames && retriggerFrame < renderedFrames + frames)
+            midi.addEvent(juce::MidiMessage::noteOn(1, playbackNote,
+                static_cast<juce::uint8>(127)), retriggerFrame - renderedFrames);
+        playback.process(block, midi, false);
+        for (int channel = 0; channel < block.getNumChannels(); ++channel)
+            rendered.copyFrom(channel, renderedFrames, block, channel, 0, frames);
+        renderedFrames += frames;
+        if (playback.activeVoiceCount() == 0 && noteStarted
+            && renderedFrames >= static_cast<int>(sample->metadata().sampleRate * 0.01))
+            break;
+    }
+    return writeDiagnosticWav(destination, rendered, sample->metadata().sampleRate, renderedFrames);
+}
+
+SampleHandle loadDiagnosticSample(const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0
+        || reader->lengthInSamples > std::numeric_limits<int>::max()
+        || reader->numChannels < 1 || reader->numChannels > 2)
+        return {};
+    const auto frames = static_cast<int>(reader->lengthInSamples);
+    juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels), frames);
+    if (!reader->read(&audio, 0, frames, 0, true, true))
+        return {};
+    SampleMetadata metadata;
+    metadata.fileName = file.getFileName();
+    metadata.filePath = file.getFullPathName();
+    metadata.sampleRate = reader->sampleRate;
+    metadata.channelCount = static_cast<int>(reader->numChannels);
+    metadata.bitDepth = static_cast<int>(reader->bitsPerSample);
     metadata.sampleCount = frames;
     return std::make_shared<const SampleStorage>(std::move(audio), std::move(metadata));
 }
@@ -668,6 +774,52 @@ public:
             engine.process(output, finalNote, false);
             expect(engine.activeVoiceCount() == 1);
             expect(output.getMagnitude(0, 0, output.getNumSamples()) > 0.0f);
+        }
+
+        const auto* captureDirectoryEnv = std::getenv("CREATIVE_SAMPLER_C7_1_CAPTURE_DIR");
+        if (captureDirectoryEnv != nullptr && captureDirectoryEnv[0] != '\0')
+        {
+            beginTest("C.7.1 optional production playback capture for mel-02");
+            const auto* sourcePathEnv = std::getenv("CREATIVE_SAMPLER_C7_1_SOURCE");
+            const juce::File source(sourcePathEnv != nullptr ? sourcePathEnv : "");
+            const juce::File destination(captureDirectoryEnv);
+            expect(source.existsAsFile(), "Set CREATIVE_SAMPLER_C7_1_SOURCE to the local mel-02 PCM WAV");
+            expect(!destination.exists(), "Capture directory must be new; existing evidence is never overwritten");
+            if (source.existsAsFile() && !destination.exists() && destination.createDirectory())
+            {
+                constexpr std::int64_t selectedStartFrame = 291144;
+                constexpr std::int64_t selectedEndFrame = 296424;
+                constexpr std::int64_t shiftedEndFrame = 296257;
+                constexpr int noteOffFrame = 2640;
+                constexpr int retriggerFrame = 3000;
+                const auto sample = loadDiagnosticSample(source);
+                expect(sample != nullptr, "mel-02 PCM WAV must decode through JUCE AudioFormatReader");
+                if (sample != nullptr)
+                {
+                    expect(sample->metadata().sampleRate == 44100.0);
+                    expect(sample->metadata().channelCount == 2);
+                    expect(sample->metadata().sampleCount == 338688);
+                    expect(selectedEndFrame <= sample->metadata().sampleCount);
+
+                    juce::AudioBuffer<float> rawSlice(sample->audio().getNumChannels(),
+                        static_cast<int>(selectedEndFrame - selectedStartFrame));
+                    for (int channel = 0; channel < rawSlice.getNumChannels(); ++channel)
+                        rawSlice.copyFrom(channel, 0, sample->audio(), channel,
+                            static_cast<int>(selectedStartFrame), rawSlice.getNumSamples());
+                    expect(writeDiagnosticWav(destination.getChildFile("B_raw_slice.wav"), rawSlice,
+                        sample->metadata().sampleRate, rawSlice.getNumSamples()));
+                    expect(renderProductionCapture(sample, selectedStartFrame, selectedEndFrame, -1,
+                        destination.getChildFile("C_production_engine_slice.wav")));
+                    expect(renderProductionCapture(sample, selectedStartFrame, shiftedEndFrame, -1,
+                        destination.getChildFile("D_production_shifted_boundary.wav")));
+                    expect(renderProductionCapture(sample, selectedStartFrame, selectedEndFrame, noteOffFrame,
+                        destination.getChildFile("E_production_noteoff_midway.wav")));
+                    expect(renderProductionCapture(sample, selectedStartFrame, selectedEndFrame, noteOffFrame,
+                        destination.getChildFile("F_production_noteoff_and_retrigger.wav"), retriggerFrame));
+                    logMessage("Captured mel-02 [291144, 296424) through SlicePlaybackEngine/SliceVoice; "
+                        "the shifted-boundary, MIDI note-off, and retrigger captures are diagnostic controls only.");
+                }
+            }
         }
     }
 };
