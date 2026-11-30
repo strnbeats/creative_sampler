@@ -50,7 +50,7 @@
     <p id="error" class="error" role="alert"></p>
   </main>
   <script>
-    const state={samples:[],case:null,buffer:null,context:null,source:null,playback:null,paused:null,frameNow:0,selected:{A:0,B:0},decisions:[],raf:0};
+    const state={samples:[],case:null,planSelectionSampleId:null,buffer:null,context:null,source:null,playback:null,paused:null,frameNow:0,selected:{A:0,B:0},decisions:[],raf:0};
     const choices=["A better","B better","Both acceptable","Both unsatisfactory","Difference unclear"];
     const choiceLabels={"A better":"Вариант A лучше","B better":"Вариант B лучше","Both acceptable":"Оба приемлемы","Both unsatisfactory":"Оба неудовлетворительны","Difference unclear":"Разница неочевидна"};
     const preferredOrder={"mel-12":["baseline","penalty_none","sensitivity_0_75","sensitivity_0_90"],"voc-13":["baseline","sensitivity_0_75"],"mel-06":["baseline","sensitivity_0_65","sensitivity_0_75","sensitivity_0_90"]};
@@ -91,22 +91,37 @@
     }
     function renderNav(){document.querySelectorAll(".sample-button").forEach(b=>b.classList.toggle("active",b.dataset.id===state.case.id))}
     function renderCase(){const c=state.case;const duplicateCount=Object.keys(c.equivalentPlanAliases||{}).length;$("sampleTitle").textContent=`${pretty(c.id)} · ${c.categoryProposal} (предварительно)`;$("sourceEnd").textContent=`${c.frames.toLocaleString()} frames · ${c.durationSeconds.toFixed(3)} s`;$("boundarySummary").innerHTML=`<span class="chip">${c.sampleRateHz.toLocaleString()} Hz</span><span class="chip">${c.channels} ch</span><span class="chip">PCM identity verified</span><span class="chip warn">${esc(c.categoryStatus)}</span>${duplicateCount?`<span class="chip">${duplicateCount} одинаковых по границам варианта скрыто</span>`:""}<span id="comparisonChip" class="chip"></span>`}
-    function renderPlans(){if(!state.case)return;const names=preferredOrder[state.case.id].filter(n=>state.case.plans[n]);
-      for(const which of ["A","B"]){const select=$("plan"+which),prior=select.value;select.innerHTML=names.map(n=>`<option value="${esc(n)}">${esc(state.case.plans[n].label)}</option>`).join("");select.value=names.includes(prior)?prior:(which==="A"?"baseline":"sensitivity_0_75");
+    function resolvePlanName(which,prior,names,sampleChanged){
+      if(!sampleChanged&&names.includes(prior))return prior;
+      const preferred=which==="A"?"baseline":"sensitivity_0_75";
+      return names.includes(preferred)?preferred:(names[0]||"");
+    }
+    function renderPlans(){if(!state.case)return;const sampleChanged=state.planSelectionSampleId!==state.case.id;const names=preferredOrder[state.case.id].filter(n=>state.case.plans[n]);
+      for(const which of ["A","B"]){const select=$("plan"+which),prior=select.value;select.innerHTML=names.map(n=>`<option value="${esc(n)}">${esc(state.case.plans[n].label)}</option>`).join("");select.value=resolvePlanName(which,prior,names,sampleChanged);
         const p=plan(which),params=p.params||{};$("params"+which).textContent=`${p.sliceCount} slices · sensitivity ${p.sensitivity.toFixed(2)} · threshold ${p.threshold.toFixed(5)} · cut penalty ${p.cutPenalty.toFixed(4)} · eligible ${p.eventCounts.eligible??"—"} · fallback ${p.fallback||"none"}`;
         $("slices"+which).innerHTML=p.slices.map((s,i)=>`<button class="slice ${state.selected[which]===i?"selected":""}" data-index="${i}"><b>Slice ${String(i+1).padStart(2,"0")}</b><small>${s.durationSeconds.toFixed(3)} s · [${s.startFrame}, ${s.endFrame})</small></button>`).join("");
         $("slices"+which).querySelectorAll("button").forEach(b=>b.onclick=()=>{state.selected[which]=Number(b.dataset.index);renderPlans();drawWaveform()});
       }
+      state.planSelectionSampleId=state.case.id;
       compareSummary();drawWaveform();updateSaveButton();
     }
-    function compareSummary(){const a=plan("A"),b=plan("B");if(!a||!b)return;const aa=new Set(a.boundaries.slice(1,-1)),bb=new Set(b.boundaries.slice(1,-1));let shared=0;for(const x of aa)if(bb.has(x))shared++;$("comparisonChip").textContent=`A/B: ${shared} общих · ${aa.size-shared} только A · ${bb.size-shared} только B`}
+    function compareSummary(){const a=plan("A"),b=plan("B");if(!a||!b)return;const aa=new Set(a.boundaries.slice(1,-1)),bb=new Set(b.boundaries.slice(1,-1));let shared=0;for(const x of aa)if(bb.has(x))shared++;$("comparisonChip").textContent=aa.size===bb.size&&shared===aa.size?`A/B: все ${shared} границ совпадают`:`A/B: ${shared} общих · ${aa.size-shared} только A · ${bb.size-shared} только B`}
     function comparisonId(){return `${state.case.id}|${$("planA").value}|${$("planB").value}`}
     function loadDecision(){if(!state.case)return;const row=state.decisions.find(r=>r.comparison_id===comparisonId());const refs=state.decisions.find(r=>r.sample_id===state.case.id&&r.provisional_reference_ranges_json&&r.provisional_reference_ranges_json!=="[]");let times=[];try{times=JSON.parse(refs?.provisional_reference_ranges_json||"[]").map(r=>(r.preferredFrame/state.case.sampleRateHz).toFixed(3))}catch{}$("approxTimes").value=times.join(", ");document.querySelectorAll('input[name="decision"]').forEach(input=>input.checked=!!row&&input.value===row.choice);$("comments").value=row?.comments||"";$("reviewProgress").textContent=row?`Сохранено · ${new Date(row.updated_at_utc).toLocaleString()}: ${choiceLabels[row.choice]||row.choice}`:"Нет сохранённого решения для этой пары";$("saveState").textContent=row?"Можно изменить и сохранить это решение снова":"Выберите одно решение после прослушивания";updateSaveButton()}
     function updateSaveButton(){$("saveDecision").disabled=!document.querySelector('input[name="decision"]:checked')||!state.case||$("planA").value===$("planB").value}
     async function saveDecision(){const choice=document.querySelector('input[name="decision"]:checked')?.value;if(!choice)return;const raw=$("approxTimes").value.trim();let approximateTimesSeconds=[];if(raw){approximateTimesSeconds=raw.split(",").map(v=>Number(v.trim()));if(approximateTimesSeconds.some(v=>!Number.isFinite(v))){showError("Примерные границы должны быть числами в секундах, разделёнными запятыми.");return}}$("saveDecision").disabled=true;$("saveState").textContent="Сохраняю…";try{const response=await fetch("/api/decision",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sampleId:state.case.id,planA:$("planA").value,planB:$("planB").value,choice,comments:$("comments").value,approxBoundaryTimesSeconds})});const result=await response.json();if(!response.ok)throw Error(result.error||"Ошибка сохранения");const old=state.decisions.findIndex(r=>r.comparison_id===result.decision.comparison_id);if(old>=0)state.decisions[old]=result.decision;else state.decisions.push(result.decision);loadDecision();$("saveState").textContent="Сравнение сохранено в локальный CSV"}catch(e){$("saveState").textContent=e.message;showError(e.message)}finally{updateSaveButton()}}
+    function waveformBoundaryData(){
+      const a=plan("A"),b=plan("B");
+      return{
+        boundariesA:a?.boundaries.slice(1,-1)||[],
+        boundariesB:b?.boundaries.slice(1,-1)||[],
+        sliceCountA:a?.slices.length||0,
+        sliceCountB:b?.slices.length||0
+      };
+    }
     function drawWaveform(){if(!state.buffer||!state.case)return;const dpr=window.devicePixelRatio||1,rect=canvas.getBoundingClientRect();canvas.width=Math.max(1,Math.floor(rect.width*dpr));canvas.height=Math.max(1,Math.floor(rect.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);const w=rect.width,h=rect.height,mid=h/2;ctx.clearRect(0,0,w,h);ctx.fillStyle="#171b1a";ctx.fillRect(0,0,w,h);ctx.strokeStyle="#333a37";ctx.lineWidth=1;for(let i=1;i<8;i++){const x=w*i/8;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(w,mid);ctx.stroke();
       const data=state.buffer.getChannelData(0),bins=Math.max(1,Math.floor(w*1.5)),step=Math.ceil(data.length/bins);ctx.strokeStyle="#c9b99a";ctx.globalAlpha=.68;ctx.lineWidth=1;ctx.beginPath();for(let i=0;i<bins;i++){let min=1,max=-1;for(let j=i*step;j<Math.min(data.length,(i+1)*step);j++){const v=data[j];if(v<min)min=v;if(v>max)max=v}const x=i*w/bins;ctx.moveTo(x,mid-max*mid*.88);ctx.lineTo(x,mid-min*mid*.88)}ctx.stroke();ctx.globalAlpha=1;
-      const a=plan("A"),b=plan("B"),ax=new Set(a?.boundaries.slice(1,-1)||[]),bx=new Set(b?.boundaries.slice(1,-1)||[]);const selected=a?.slices[state.selected.A];if(selected){ctx.fillStyle="rgba(211,148,103,.09)";ctx.fillRect(selected.startFrame/state.case.frames*w,0,(selected.endFrame-selected.startFrame)/state.case.frames*w,h)}for(const frame of new Set([...ax,...bx])){const x=frame/state.case.frames*w;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);if(ax.has(frame)&&bx.has(frame)){ctx.strokeStyle="#eadbb5";ctx.lineWidth=1.7}else if(ax.has(frame)){ctx.strokeStyle="#d39467";ctx.lineWidth=1.5}else{ctx.strokeStyle="#8dc8b7";ctx.lineWidth=1.5}ctx.stroke()}
+      const {boundariesA,boundariesB}=waveformBoundaryData(),ax=new Set(boundariesA),bx=new Set(boundariesB),a=plan("A");const selected=a?.slices[state.selected.A];if(selected){ctx.fillStyle="rgba(211,148,103,.09)";ctx.fillRect(selected.startFrame/state.case.frames*w,0,(selected.endFrame-selected.startFrame)/state.case.frames*w,h)}for(const frame of new Set([...ax,...bx])){const x=frame/state.case.frames*w;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);if(ax.has(frame)&&bx.has(frame)){ctx.strokeStyle="#eadbb5";ctx.lineWidth=1.7}else if(ax.has(frame)){ctx.strokeStyle="#d39467";ctx.lineWidth=1.5}else{ctx.strokeStyle="#8dc8b7";ctx.lineWidth=1.5}ctx.stroke()}
       const active=state.frameNow;const px=active/state.case.frames*w;ctx.strokeStyle="#fff1cf";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px,0);ctx.lineTo(px,h);ctx.stroke();ctx.fillStyle="#fff1cf";ctx.beginPath();ctx.moveTo(px-5,0);ctx.lineTo(px+5,0);ctx.lineTo(px,7);ctx.fill();
       $("playPosition").textContent=`позиция ${(active/state.case.sampleRateHz).toFixed(3)} s`;
     }

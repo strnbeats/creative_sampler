@@ -1,5 +1,8 @@
 import csv
 import json
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from http.server import ThreadingHTTPServer
@@ -66,6 +69,72 @@ class C10ListeningServerTests(unittest.TestCase):
             'if(s)await startSegment("plan",$("plan"+which).value,i,s.startFrame,s.endFrame,false)}',
             player,
         )
+
+    def test_waveform_receives_selected_plan_frames_after_sample_and_plan_switches(self):
+        player = UI_FILE.read_text(encoding="utf-8")
+        if not shutil.which("node"):
+            self.skipTest("Node.js is required to execute the browser-side waveform helpers.")
+
+        def function_source(name):
+            match = re.search(
+                rf"^    function {name}\([^\n]*\)\{{.*?^    \}}",
+                player,
+                flags=re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(match, f"Could not find browser helper {name}().")
+            return match.group(0)
+
+        self.assertIn("const {boundariesA,boundariesB}=waveformBoundaryData()", player)
+        node_script = "\n".join((
+            "const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));",
+            "const state = {case: null};",
+            "const selected = {};",
+            "const $ = id => ({value: selected[id]});",
+            "function plan(which){return state.case?.plans[$('plan'+which).value]}",
+            function_source("resolvePlanName"),
+            function_source("waveformBoundaryData"),
+            "const output = {};",
+            "for (const [id, sample] of Object.entries(cases)) {",
+            "  state.case = sample;",
+            "  const names = Object.keys(sample.plans);",
+            "  selected.planA = resolvePlanName('A', 'sensitivity_0_90', names, true);",
+            "  selected.planB = resolvePlanName('B', 'sensitivity_0_90', names, true);",
+            "  const defaults = waveformBoundaryData();",
+            "  selected.planB = 'baseline';",
+            "  const samePlan = waveformBoundaryData();",
+            "  selected.planB = 'sensitivity_0_75';",
+            "  output[id] = {planA:selected.planA, planB:selected.planB, defaults, samePlan, switched:waveformBoundaryData()};",
+            "}",
+            "process.stdout.write(JSON.stringify(output));",
+        ))
+        samples = {
+            sample_id: {
+                "plans": {
+                    name: {"boundaries": plan["boundaries"], "slices": plan["slices"]}
+                    for name, plan in case["plans"].items()
+                }
+            }
+            for sample_id, case in self.dataset.items()
+        }
+        result = subprocess.run(
+            [shutil.which("node"), "-e", node_script],
+            input=json.dumps(samples),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        output = json.loads(result.stdout)
+
+        for sample_id, case in self.dataset.items():
+            with self.subTest(sample_id=sample_id):
+                actual = output[sample_id]
+                self.assertEqual((actual["planA"], actual["planB"]), ("baseline", "sensitivity_0_75"))
+                self.assertEqual(actual["defaults"]["boundariesA"], case["plans"]["baseline"]["boundaries"][1:-1])
+                self.assertEqual(actual["defaults"]["boundariesB"], case["plans"]["sensitivity_0_75"]["boundaries"][1:-1])
+                self.assertEqual(actual["defaults"]["sliceCountA"], case["plans"]["baseline"]["sliceCount"])
+                self.assertEqual(actual["defaults"]["sliceCountB"], case["plans"]["sensitivity_0_75"]["sliceCount"])
+                self.assertEqual(actual["samePlan"]["boundariesA"], actual["samePlan"]["boundariesB"])
+                self.assertNotEqual(actual["switched"]["boundariesA"], actual["switched"]["boundariesB"])
 
     def test_comparison_decisions_are_upserted_without_losing_other_pairs(self):
         with tempfile.TemporaryDirectory() as temp:
