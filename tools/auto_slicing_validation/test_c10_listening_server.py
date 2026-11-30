@@ -136,6 +136,40 @@ class C10ListeningServerTests(unittest.TestCase):
                 self.assertEqual(actual["samePlan"]["boundariesA"], actual["samePlan"]["boundariesB"])
                 self.assertNotEqual(actual["switched"]["boundariesA"], actual["switched"]["boundariesB"])
 
+    def test_player_save_posts_the_defined_approximate_boundary_field(self):
+        player = UI_FILE.read_text(encoding="utf-8")
+        if not shutil.which("node"):
+            self.skipTest("Node.js is required to execute the browser-side save handler.")
+        match = re.search(
+            r"^    async function saveDecision\(\)\{.*?^    \}",
+            player,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match, "Could not find browser saveDecision() handler.")
+        node_script = "\n".join((
+            "const state = {case:{id:'mel-12'}, decisions:[]};",
+            "const elements = {approxTimes:{value:'0.8, 1.7'}, saveDecision:{}, saveState:{},",
+            "  planA:{value:'baseline'}, planB:{value:'sensitivity_0_75'}, comments:{value:'test note'}};",
+            "const $ = id => elements[id];",
+            "const document = {querySelector:() => ({value:'A better'})};",
+            "const requests = [];",
+            "async function fetch(url, options){requests.push({url, options}); return {ok:true, json:async()=>({decision:{comparison_id:'mel-12|baseline|sensitivity_0_75', choice:'A better'}})}}",
+            "function loadDecision(){} function updateSaveButton(){} function showError(message){throw Error(message)}",
+            match.group(0),
+            "saveDecision().then(()=>process.stdout.write(JSON.stringify(JSON.parse(requests[0].options.body))));",
+        ))
+        result = subprocess.run(
+            [shutil.which("node"), "-e", node_script],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["sampleId"], "mel-12")
+        self.assertEqual(payload["planA"], "baseline")
+        self.assertEqual(payload["planB"], "sensitivity_0_75")
+        self.assertEqual(payload["approxBoundaryTimesSeconds"], [0.8, 1.7])
+
     def test_comparison_decisions_are_upserted_without_losing_other_pairs(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "c10-listening-decisions.csv"
