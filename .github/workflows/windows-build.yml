@@ -9,7 +9,10 @@ on:
 jobs:
   build:
     name: Build VST3, Standalone, and tests (x64)
-    runs-on: windows-latest
+    # This workflow explicitly uses the Visual Studio 17 2022 generator.
+    # windows-latest now resolves to the VS 2026 image, where that generator
+    # cannot find a Visual Studio 2022 installation.
+    runs-on: windows-2022
     timeout-minutes: 30
 
     steps:
