@@ -26,6 +26,17 @@ jobs:
           path: JUCE
           submodules: recursive
 
+      - name: Set up Node.js for the CMake UI build
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+
+      - name: Install web UI dependencies
+        run: npm ci
+        working-directory: web-ui
+
       - name: Install WebView2 SDK for JUCE
         shell: pwsh
         run: |
