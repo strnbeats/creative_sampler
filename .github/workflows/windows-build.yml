@@ -29,15 +29,26 @@ jobs:
       - name: Install WebView2 SDK for JUCE
         shell: pwsh
         run: |
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force
-          $source = Get-PackageSource -Name nugetRepository -ProviderName NuGet -ErrorAction SilentlyContinue
-          if (-not $source) {
-            Register-PackageSource -ProviderName NuGet -Name nugetRepository -Location https://www.nuget.org/api/v2 -Trusted
+          $version = '1.0.3485.44'
+          $packageRoot = Join-Path $env:RUNNER_TEMP 'webview2-packages'
+          $packageDirectory = Join-Path $packageRoot "Microsoft.Web.WebView2.$version"
+          $archive = Join-Path $env:RUNNER_TEMP 'webview2-package.zip'
+          $uri = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $packageDirectory -Force
+          $header = Join-Path $packageDirectory 'build\native\include\WebView2.h'
+          $library = Join-Path $packageDirectory 'build\native\x64\WebView2LoaderStatic.lib'
+          if (-not (Test-Path $header -PathType Leaf)) {
+            throw "WebView2 SDK header was not extracted: $header"
           }
-          Install-Package Microsoft.Web.WebView2 -Scope CurrentUser -RequiredVersion 1.0.3485.44 -Source nugetRepository -Force
+          if (-not (Test-Path $library -PathType Leaf)) {
+            throw "WebView2 x64 static library was not extracted: $library"
+          }
+          Get-Item $header, $library | Select-Object FullName, Length
 
       - name: Configure x64 Release build
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_SOURCE_DIR=${{ github.workspace }}/JUCE" -DBUILD_TESTING=ON
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_SOURCE_DIR=${{ github.workspace }}/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=${{ runner.temp }}/webview2-packages" -DBUILD_TESTING=ON
 
       - name: Build VST3, Standalone, and tests
         run: cmake --build build --config Release --target CreativeSampler_VST3 CreativeSampler_Standalone CreativeSamplerTests AutoSlicingValidationRunner ConservativePrototypeReplay SliceQualityDiagnosticsTests NativeConservativeIntegrationTests --parallel 4
