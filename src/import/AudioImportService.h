@@ -11,6 +11,8 @@ struct AudioImportResult
 {
     std::unique_ptr<SampleStorage> sample;
     std::shared_ptr<const WaveformData> waveform;
+    juce::String decoderFormatName;
+    int sourceBitsPerSample = 0;
     juce::String error;
 
     bool succeeded() const noexcept { return sample != nullptr && error.isEmpty(); }

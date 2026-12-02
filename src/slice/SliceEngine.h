@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 #include "SliceParameters.h"
 
@@ -39,6 +40,10 @@ public:
     bool setSample(std::uint64_t sampleId, std::int64_t sampleCount);
     void clear() noexcept;
     bool resetSlices();
+
+    // Message thread. Preserve exact existing regions and commit one revision.
+    bool replaceAll(std::uint64_t expectedSampleId, std::uint64_t expectedRevision,
+                    std::span<const std::int64_t> boundaries);
 
     std::optional<SliceId> createSlice(std::int64_t startSample, std::int64_t endSample);
     std::optional<SliceId> splitSlice(SliceId id, std::int64_t splitSample);

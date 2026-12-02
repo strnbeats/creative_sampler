@@ -1,4 +1,5 @@
 #include "AutoSlicePlanner.h"
+#include "BeatGridEstimator.h"
 #include "../analysis/AnalysisTypes.h"
 
 #include <algorithm>
@@ -39,8 +40,13 @@ std::optional<Error> validateConfig(const Config& config, const Source& source) 
     if (config.engineMinimumFrames <= 0 || config.minimumBoundaryDistanceFrames < 0
         || !std::isfinite(config.minimumSliceSeconds) || config.minimumSliceSeconds < 0.0
         || musicalFrames >= 0x1p63 || !isUnit(config.sensitivity) || !isUnit(config.minimumSignificance)
-        || config.maximumSlices == 0 || config.maximumSlices > Config::maximumAutoSlices)
-        return Error { ErrorKind::configuration, "Invalid slice duration, spacing, sensitivity, significance or count limit" };
+        || config.maximumSlices == 0 || config.maximumSlices > Config::maximumAutoSlices
+        || !std::isfinite(config.gridAssistWeight) || config.gridAssistWeight < 0.0f
+        || config.gridAssistWeight > 0.5f || !std::isfinite(config.gridMatchRadiusSeconds)
+        || config.gridMatchRadiusSeconds <= 0.0 || config.gridMatchRadiusSeconds > 0.1
+        || !std::isfinite(config.gridMatchRadiusBeatFraction)
+        || config.gridMatchRadiusBeatFraction <= 0.0 || config.gridMatchRadiusBeatFraction > 0.25)
+        return Error { ErrorKind::configuration, "Invalid slice, grid-assist, sensitivity, significance or count configuration" };
     return std::nullopt;
 }
 
@@ -81,6 +87,90 @@ struct Candidate
     Frame frame;
     double benefit;
 };
+
+std::optional<double> supportFromGrid(Frame frame, const beat_grid::BeatGrid& grid,
+                                      const Config& config) noexcept
+{
+    if (!grid.beatPeriodFrames || !grid.phaseOffsetFrames
+        || !std::isfinite(*grid.beatPeriodFrames) || *grid.beatPeriodFrames <= 0.0
+        || !std::isfinite(*grid.phaseOffsetFrames) || !isUnit(grid.bpmConfidence)
+        || !isUnit(grid.phaseConfidence))
+        return std::nullopt;
+
+    int divisor = 1;
+    switch (grid.resolution)
+    {
+        case beat_grid::Resolution::beat: divisor = 1; break;
+        case beat_grid::Resolution::halfBeat: divisor = 2; break;
+        case beat_grid::Resolution::quarterBeat: divisor = 4; break;
+        case beat_grid::Resolution::eighthBeat: divisor = 8; break;
+        case beat_grid::Resolution::sixteenthBeat: divisor = 16; break;
+        default: return std::nullopt;
+    }
+
+    const auto tick = *grid.beatPeriodFrames / static_cast<double>(divisor);
+    const auto relative = (static_cast<long double>(frame)
+                           - static_cast<long double>(*grid.phaseOffsetFrames))
+                        / static_cast<long double>(tick);
+    if (!std::isfinite(relative)
+        || relative < static_cast<long double>(std::numeric_limits<std::int64_t>::min())
+        || relative > static_cast<long double>(std::numeric_limits<std::int64_t>::max()))
+        return 0.0;
+
+    const auto nearestTick = std::round(relative);
+    const auto nearestFrame = static_cast<long double>(*grid.phaseOffsetFrames)
+                            + nearestTick * static_cast<long double>(tick);
+    const auto distance = std::abs(static_cast<long double>(frame) - nearestFrame);
+    const auto radius = std::min({ config.gridMatchRadiusSeconds * grid.sampleRate,
+                                   config.gridMatchRadiusBeatFraction * *grid.beatPeriodFrames,
+                                   tick * 0.5 });
+    if (!std::isfinite(radius) || radius <= 0.0 || distance > radius)
+        return 0.0;
+
+    const auto proximity = 1.0 - static_cast<double>(distance / radius);
+    return proximity * static_cast<double>(grid.bpmConfidence)
+           * static_cast<double>(grid.phaseConfidence);
+}
+
+GridFallbackReason gridMismatch(const Source& source, const beat_grid::BeatGrid* grid) noexcept
+{
+    if (grid == nullptr)
+        return GridFallbackReason::missingGrid;
+    if (grid->sampleId != source.sampleId)
+        return GridFallbackReason::sampleMismatch;
+    if (grid->sampleRevision != source.sampleRevision)
+        return GridFallbackReason::revisionMismatch;
+    if (grid->analysisGeneration != source.analysisGeneration)
+        return GridFallbackReason::generationMismatch;
+    if (grid->totalFrames != source.totalFrames || !sameValue(grid->sampleRate, source.sampleRate))
+        return GridFallbackReason::geometryMismatch;
+    switch (grid->reliability)
+    {
+        case beat_grid::Reliability::reliable:
+            if (!grid->phaseOffsetFrames || !grid->beatPeriodFrames)
+                return GridFallbackReason::missingPhase;
+            if (!grid->bpm || !std::isfinite(*grid->bpm) || *grid->bpm <= 0.0
+                || !std::isfinite(*grid->beatPeriodFrames) || *grid->beatPeriodFrames <= 0.0
+                || !std::isfinite(*grid->phaseOffsetFrames) || *grid->phaseOffsetFrames < 0.0
+                || *grid->phaseOffsetFrames >= *grid->beatPeriodFrames
+                || !isUnit(grid->bpmConfidence) || !isUnit(grid->phaseConfidence))
+                return GridFallbackReason::invalidGrid;
+            switch (grid->resolution)
+            {
+                case beat_grid::Resolution::beat:
+                case beat_grid::Resolution::halfBeat:
+                case beat_grid::Resolution::quarterBeat:
+                case beat_grid::Resolution::eighthBeat:
+                case beat_grid::Resolution::sixteenthBeat: break;
+                default: return GridFallbackReason::invalidGrid;
+            }
+            return GridFallbackReason::none;
+        case beat_grid::Reliability::ambiguous: return GridFallbackReason::ambiguous;
+        case beat_grid::Reliability::unreliable: return GridFallbackReason::unreliable;
+        case beat_grid::Reliability::insufficientData: return GridFallbackReason::insufficientData;
+    }
+    return GridFallbackReason::unreliable;
+}
 
 double eventSignificance(const Transient& event) noexcept
 {
@@ -172,7 +262,10 @@ bool Config::operator==(const Config& other) const noexcept
         && minimumBoundaryDistanceFrames == other.minimumBoundaryDistanceFrames
         && sameValue(sensitivity, other.sensitivity)
         && sameValue(minimumSignificance, other.minimumSignificance)
-        && maximumSlices == other.maximumSlices;
+        && maximumSlices == other.maximumSlices
+        && sameValue(gridAssistWeight, other.gridAssistWeight)
+        && sameValue(gridMatchRadiusSeconds, other.gridMatchRadiusSeconds)
+        && sameValue(gridMatchRadiusBeatFraction, other.gridMatchRadiusBeatFraction);
 }
 
 std::optional<Slice> Plan::sliceAt(std::size_t index) const noexcept
@@ -214,8 +307,24 @@ std::optional<Error> validatePlan(const Plan& plan, const Source& expectedSource
                 return Error { ErrorKind::structure, "Whole-sample plan requires one slice and a fallback reason" };
             break;
         case Strategy::transient:
-            if (plan.sliceCount() < 2 || plan.diagnostics.fallback != FallbackReason::none)
+            if (plan.sliceCount() < 2 || plan.diagnostics.fallback != FallbackReason::none
+                || plan.diagnostics.gridDisposition == GridDisposition::assisted
+                || plan.diagnostics.gridSupportedEvents != 0)
                 return Error { ErrorKind::structure, "Transient plan requires at least one cut and no fallback reason" };
+            break;
+        case Strategy::conservativePrototype:
+            if (plan.sliceCount() < 2 || plan.diagnostics.fallback != FallbackReason::none
+                || plan.diagnostics.gridDisposition != GridDisposition::notApplicable
+                || plan.diagnostics.gridFallback != GridFallbackReason::none
+                || plan.diagnostics.gridSupportedEvents != 0)
+                return Error { ErrorKind::structure, "Conservative prototype requires cuts and no fallback or grid claim" };
+            break;
+        case Strategy::hybrid:
+            if (plan.sliceCount() < 2 || plan.diagnostics.fallback != FallbackReason::none
+                || plan.diagnostics.gridFallback != GridFallbackReason::none
+                || plan.diagnostics.gridDisposition != GridDisposition::assisted
+                || plan.diagnostics.gridSupportedEvents == 0)
+                return Error { ErrorKind::structure, "Hybrid plan requires cuts supported by a matched reliable grid" };
             break;
         default:
             return Error { ErrorKind::structure, "Unknown slicing strategy" };
@@ -230,19 +339,30 @@ std::optional<Error> validatePlan(const Plan& plan, const Source& expectedSource
         const auto previous = boundaries[i - 1].frame;
         if (boundary.frame <= previous || boundary.frame > length)
             return Error { ErrorKind::structure, "Boundaries must increase strictly within the source" };
-        if (i + 1 < boundaries.size() && boundary.origin != BoundaryOrigin::transient)
-            return Error { ErrorKind::structure, "Interior boundary lacks transient provenance" };
-        if (plan.strategy == Strategy::transient && boundary.frame - previous < duration)
+        if (i + 1 < boundaries.size())
+        {
+            const bool validOrigin = plan.strategy == Strategy::conservativePrototype
+                ? boundary.origin == BoundaryOrigin::fusedCandidate
+                : boundary.origin == BoundaryOrigin::transient || boundary.origin == BoundaryOrigin::gridAssisted;
+            if (!validOrigin)
+                return Error { ErrorKind::structure, "Interior boundary provenance does not match the strategy" };
+        }
+        if (plan.strategy == Strategy::transient && boundary.origin == BoundaryOrigin::gridAssisted)
+            return Error { ErrorKind::structure, "Transient plan cannot claim grid-assisted provenance" };
+        if (plan.strategy != Strategy::wholeSample && boundary.frame - previous < duration)
             return Error { ErrorKind::configuration, "Slice is shorter than the configured minimum" };
-        if (plan.strategy == Strategy::transient
+        if (plan.strategy != Strategy::wholeSample
             && boundary.frame - previous < expectedConfig.minimumBoundaryDistanceFrames)
             return Error { ErrorKind::configuration, "Boundaries are closer than the configured distance" };
     }
     return std::nullopt;
 }
 
-Result makePlan(const Source& source, const AnalysisResult& analysis, const Config& config,
-                const AnalysisCancellationToken* cancellation)
+namespace
+{
+Result makePlanInternal(const Source& source, const AnalysisResult& analysis, const Config& config,
+                        const AnalysisCancellationToken* cancellation,
+                        const beat_grid::BeatGrid* matchedGrid, bool hybrid)
 {
     if (const auto error = validateSource(source))
         return { std::nullopt, error };
@@ -264,7 +384,8 @@ Result makePlan(const Source& source, const AnalysisResult& analysis, const Conf
     {
         if (isCancelled(cancellation))
             return cancelledResult();
-        plan.strategy = cuts.empty() ? Strategy::wholeSample : Strategy::transient;
+        plan.strategy = cuts.empty() ? Strategy::wholeSample
+                       : hybrid ? Strategy::hybrid : Strategy::transient;
         plan.diagnostics.fallback = reason;
         plan.boundaries.reserve(cuts.size() + 2);
         plan.boundaries.push_back({ 0, BoundaryOrigin::sourceEdge });
@@ -322,10 +443,21 @@ Result makePlan(const Source& source, const AnalysisResult& analysis, const Conf
 
         // Retain the strongest attack in each small time window. Use sparse windows
         // so a long source with few attacks never allocates by PCM length.
+        auto supportValue = 0.0;
+        if (matchedGrid != nullptr)
+        {
+            const auto support = supportFromGrid(frame, *matchedGrid, config);
+            if (!support)
+                return { std::nullopt, Error { ErrorKind::input, "Reliable beat grid has invalid phase geometry" } };
+            supportValue = *support;
+        }
+        const auto totalBenefit = benefit + config.gridAssistWeight * supportValue;
+        // Grid evidence only breaks close calls; a stronger attack outside the
+        // match window receives no grid penalty or artificial displacement.
         if (candidates.empty() || candidates.back().frame / windowWidth != frame / windowWidth)
-            candidates.push_back({ frame, benefit });
-        else if (benefit > candidates.back().benefit)
-            candidates.back() = { frame, benefit };
+            candidates.push_back({ frame, totalBenefit });
+        else if (totalBenefit > candidates.back().benefit)
+            candidates.back() = { frame, totalBenefit };
     }
 
     plan.diagnostics.retainedCandidates = candidates.size();
@@ -345,6 +477,53 @@ Result makePlan(const Source& source, const AnalysisResult& analysis, const Conf
     auto cuts = chooseBoundaries(candidates, spacing, config.maximumSlices - 1, cancellation);
     if (!cuts)
         return cancelledResult();
+    for (auto& cut : *cuts)
+    {
+        if (matchedGrid != nullptr)
+        {
+            const auto support = supportFromGrid(cut.frame, *matchedGrid, config);
+            if (support && *support > 0.0 && config.gridAssistWeight > 0.0f)
+            {
+                cut.origin = BoundaryOrigin::gridAssisted;
+                ++plan.diagnostics.gridSupportedEvents;
+            }
+        }
+    }
+    if (matchedGrid != nullptr)
+    {
+        plan.diagnostics.gridDisposition = plan.diagnostics.gridSupportedEvents > 0
+            ? GridDisposition::assisted : GridDisposition::reliableNoMatch;
+        hybrid = plan.diagnostics.gridSupportedEvents > 0;
+    }
     return finish(FallbackReason::none, std::move(*cuts));
+}
+}
+
+Result makePlan(const Source& source, const AnalysisResult& analysis, const Config& config,
+                const AnalysisCancellationToken* cancellation)
+{
+    return makePlanInternal(source, analysis, config, cancellation, nullptr, false);
+}
+
+Result makeHybridPlan(const Source& source, const AnalysisResult& analysis,
+                      const beat_grid::BeatGrid* grid, const Config& config,
+                      const AnalysisCancellationToken* cancellation)
+{
+    const auto rejection = gridMismatch(source, grid);
+    if (rejection != GridFallbackReason::none)
+    {
+        auto result = makePlanInternal(source, analysis, config, cancellation, nullptr, false);
+        if (result.plan)
+        {
+            result.plan->diagnostics.gridFallback = rejection;
+            result.plan->diagnostics.gridDisposition = GridDisposition::transientFallback;
+        }
+        return result;
+    }
+
+    auto result = makePlanInternal(source, analysis, config, cancellation, grid, true);
+    if (result.plan && result.plan->strategy == Strategy::wholeSample)
+        result.plan->diagnostics.gridDisposition = GridDisposition::reliableNoMatch;
+    return result;
 }
 }

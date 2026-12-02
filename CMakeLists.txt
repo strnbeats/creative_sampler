@@ -60,6 +60,11 @@ target_sources(CreativeSampler PRIVATE
     src/analysis/BPMAnalyzer.cpp
     src/analysis/KeyAnalyzer.cpp
     src/analysis/TransientAnalyzer.cpp
+    src/auto_slicing/AutoSlicePlanner.cpp
+    src/auto_slicing/ConservativePrototype.cpp
+    src/auto_slicing/NativeConservative.cpp
+    src/auto_slicing/AutoSliceSession.cpp
+    src/auto_slicing/SliceQualityDiagnostics.cpp
     src/auto_slicing/BeatGridEstimator.cpp
     src/dsp/BandlimitedResampler.cpp
     src/dsp/ADSREnvelope.cpp
@@ -114,6 +119,7 @@ if (BUILD_TESTING)
         tests/AnalysisInfrastructureTests.cpp
         tests/AutoSlicePlannerTests.cpp
         tests/BeatGridEstimatorTests.cpp
+        tests/HybridSlicePlannerTests.cpp
         tests/BPMAnalyzerTests.cpp
         tests/KeyAnalyzerTests.cpp
         tests/TransientAnalyzerTests.cpp
@@ -129,6 +135,7 @@ if (BUILD_TESTING)
         src/analysis/KeyAnalyzer.cpp
         src/analysis/TransientAnalyzer.cpp
         src/auto_slicing/AutoSlicePlanner.cpp
+        src/auto_slicing/SliceQualityDiagnostics.cpp
         src/auto_slicing/BeatGridEstimator.cpp
         src/dsp/BandlimitedResampler.cpp
         src/dsp/ADSREnvelope.cpp
@@ -156,4 +163,88 @@ if (BUILD_TESTING)
     add_test(NAME CreativeSamplerTests COMMAND CreativeSamplerTests)
     add_test(NAME AutoSlicePlannerTests COMMAND CreativeSamplerTests --auto-slicing-test)
     add_test(NAME BeatGridEstimatorTests COMMAND CreativeSamplerTests --beat-grid-test)
+    add_test(NAME HybridSlicePlannerTests COMMAND CreativeSamplerTests --hybrid-slicing-test)
+endif()
+
+juce_add_console_app(AutoSlicingValidationRunner PRODUCT_NAME "Auto Slicing Validation Runner")
+juce_generate_juce_header(AutoSlicingValidationRunner)
+target_sources(AutoSlicingValidationRunner PRIVATE
+    tools/auto_slicing_validation/main.cpp
+    src/analysis/AnalysisTypes.cpp
+    src/analysis/BPMAnalyzer.cpp
+    src/analysis/TransientAnalyzer.cpp
+    src/auto_slicing/AutoSlicePlanner.cpp
+    src/auto_slicing/SliceQualityDiagnostics.cpp
+    src/auto_slicing/ConservativePrototype.cpp
+    src/auto_slicing/NativeConservative.cpp
+    src/auto_slicing/BeatGridEstimator.cpp
+    src/import/AudioImportService.cpp
+    src/sample/SampleStorage.cpp
+    src/waveform/WaveformData.cpp
+)
+target_include_directories(AutoSlicingValidationRunner PRIVATE src)
+target_compile_definitions(AutoSlicingValidationRunner PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(AutoSlicingValidationRunner PRIVATE
+    juce::juce_audio_formats
+    juce::juce_audio_basics
+    juce::juce_dsp
+    juce::juce_events
+    juce::juce_core
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+if (BUILD_TESTING)
+    add_test(NAME AutoSlicingValidationRunnerHelp COMMAND AutoSlicingValidationRunner --help)
+endif()
+
+# Offline replay for the reference C.20 candidate pool.
+add_executable(ConservativePrototypeReplay
+    tools/auto_slicing_validation/c20_replay.cpp
+    src/auto_slicing/ConservativePrototype.cpp
+    src/auto_slicing/AutoSlicePlanner.cpp
+    src/auto_slicing/BeatGridEstimator.cpp
+    src/analysis/AnalysisTypes.cpp
+)
+target_include_directories(ConservativePrototypeReplay PRIVATE src)
+target_compile_definitions(ConservativePrototypeReplay PRIVATE JUCE_USE_CURL=0)
+target_link_libraries(ConservativePrototypeReplay PRIVATE juce::juce_audio_basics)
+if (BUILD_TESTING)
+    add_test(NAME ConservativePrototypeTests COMMAND ConservativePrototypeReplay --self-test)
+else()
+    set_target_properties(ConservativePrototypeReplay PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
+
+if (BUILD_TESTING)
+    add_executable(SliceQualityDiagnosticsTests
+        tests/SliceQualityDiagnosticsTests.cpp
+        src/auto_slicing/SliceQualityDiagnostics.cpp
+        src/auto_slicing/AutoSlicePlanner.cpp
+        src/auto_slicing/BeatGridEstimator.cpp
+        src/analysis/AnalysisTypes.cpp
+    )
+    target_include_directories(SliceQualityDiagnosticsTests PRIVATE src)
+    target_compile_definitions(SliceQualityDiagnosticsTests PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(SliceQualityDiagnosticsTests PRIVATE juce::juce_audio_basics)
+    add_test(NAME SliceQualityDiagnosticsTests COMMAND SliceQualityDiagnosticsTests)
+
+    add_executable(NativeConservativeIntegrationTests
+        tests/C21IntegrationTests.cpp
+        src/analysis/AnalysisTypes.cpp
+        src/auto_slicing/AutoSlicePlanner.cpp
+        src/auto_slicing/BeatGridEstimator.cpp
+        src/auto_slicing/ConservativePrototype.cpp
+        src/auto_slicing/NativeConservative.cpp
+        src/auto_slicing/AutoSliceSession.cpp
+        src/dsp/ADSREnvelope.cpp
+        src/dsp/BandlimitedResampler.cpp
+        src/playback/SlicePlaybackEngine.cpp
+        src/playback/SlicePlaybackSnapshot.cpp
+        src/playback/SliceVoice.cpp
+        src/sample/SampleStorage.cpp
+        src/slice/SliceEngine.cpp
+    )
+    target_include_directories(NativeConservativeIntegrationTests PRIVATE src)
+    target_compile_definitions(NativeConservativeIntegrationTests PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(NativeConservativeIntegrationTests PRIVATE juce::juce_audio_basics)
+    add_test(NAME NativeConservativeIntegrationTests COMMAND NativeConservativeIntegrationTests)
 endif()

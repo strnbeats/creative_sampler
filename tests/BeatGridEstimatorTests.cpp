@@ -79,6 +79,7 @@ public:
             addEvent(transients, static_cast<Frame>(beat * 24000));
         auto result = estimate(analysisResult(bpmResult(), transients));
         expect(!result.error && result.grid.reliability == Reliability::reliable);
+        expect(result.grid.analysisGeneration == generation);
         expect(result.grid.bpm && std::abs(*result.grid.bpm - 120.0) < 1.0e-9);
         expect(result.grid.phaseOffsetFrames && std::abs(*result.grid.phaseOffsetFrames) < 1.0);
         expect(result.grid.phaseConfidence >= 0.95f);

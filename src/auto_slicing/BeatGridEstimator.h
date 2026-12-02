@@ -77,6 +77,10 @@ struct BeatGrid
 {
     std::uint64_t sampleId = 0;
     std::uint64_t sampleRevision = 0;
+    // The AnalysisResult generation used to estimate this grid. This is kept
+    // separately from sample revision because re-analysis can replace evidence
+    // without replacing the PCM source.
+    std::uint64_t analysisGeneration = 0;
     Frame totalFrames = 0;
     double sampleRate = 0.0;
     std::optional<double> bpm;

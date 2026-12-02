@@ -64,8 +64,11 @@ bool renderProductionCapture(const SampleHandle& sample, std::int64_t startFrame
     if (!selectedSliceId)
         return false;
     for (const auto& slice : model.slices())
-        if (!model.setMidiNote(slice.id, slice.id == *selectedSliceId ? playbackNote : 40))
+    {
+        const auto note = slice.id == *selectedSliceId ? playbackNote : 40;
+        if (slice.midiNote != note && !model.setMidiNote(slice.id, note))
             return false;
+    }
 
     auto snapshot = SlicePlaybackSnapshot::create(sample, sampleId, model);
     if (snapshot == nullptr)
@@ -774,6 +777,25 @@ public:
             engine.process(output, finalNote, false);
             expect(engine.activeVoiceCount() == 1);
             expect(output.getMagnitude(0, 0, output.getNumSamples()) > 0.0f);
+        }
+
+        const auto* oneShotPath = std::getenv("CREATIVE_SAMPLER_C23_ONE_SHOT");
+        const auto* oneShotWav = std::getenv("CREATIVE_SAMPLER_C23_CAPTURE_WAV");
+        if (oneShotPath != nullptr && oneShotPath[0] != '\0')
+        {
+            beginTest("C.23 optional whole-sample MIDI capture for a local one-shot");
+            const auto oneShot = loadDiagnosticSample(juce::File(oneShotPath));
+            expect(oneShot != nullptr && oneShotWav != nullptr && oneShotWav[0] != '\0',
+                   "Provide a decodable source and a fresh output WAV path.");
+            if (oneShot != nullptr && oneShotWav != nullptr && oneShotWav[0] != '\0')
+            {
+                const juce::File destination(oneShotWav);
+                const bool fresh = !destination.exists();
+                expect(fresh, "Capture must not overwrite an existing file.");
+                if (fresh)
+                    expect(renderProductionCapture(oneShot, 0, oneShot->metadata().sampleCount,
+                                                   -1, destination));
+            }
         }
 
         const auto* captureDirectoryEnv = std::getenv("CREATIVE_SAMPLER_C7_1_CAPTURE_DIR");

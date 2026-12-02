@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+namespace auto_slicing::beat_grid { struct BeatGrid; }
+
 struct AnalysisResult;
 class AnalysisCancellationToken;
 
@@ -36,12 +38,23 @@ struct Config
     float sensitivity = 0.5f;
     float minimumSignificance = 0.35f;
     std::size_t maximumSlices = maximumAutoSlices;
+    // Hybrid-only evidence: bounded so a grid can break close calls but not
+    // override a materially stronger off-grid attack.
+    float gridAssistWeight = 0.12f;
+    double gridMatchRadiusSeconds = 0.025;
+    double gridMatchRadiusBeatFraction = 0.08;
 
     bool operator==(const Config&) const noexcept;
 };
 
-enum class Strategy { transient, wholeSample };
-enum class BoundaryOrigin { sourceEdge, transient };
+enum class Strategy { transient, hybrid, wholeSample, conservativePrototype };
+enum class BoundaryOrigin { sourceEdge, transient, gridAssisted, fusedCandidate };
+enum class GridDisposition { notApplicable, assisted, reliableNoMatch, transientFallback };
+enum class GridFallbackReason
+{
+    none, missingGrid, sampleMismatch, revisionMismatch, generationMismatch,
+    geometryMismatch, insufficientData, unreliable, ambiguous, missingPhase, invalidGrid
+};
 enum class FallbackReason
 {
     none, noTransients, weakTransients, noFeasibleSplit, shortSource,
@@ -70,6 +83,9 @@ struct Diagnostics
     std::size_t eligibleEvents = 0;
     std::size_t retainedCandidates = 0;
     bool belowEngineMinimum = false;
+    GridDisposition gridDisposition = GridDisposition::notApplicable;
+    GridFallbackReason gridFallback = GridFallbackReason::none;
+    std::size_t gridSupportedEvents = 0;
 
     bool operator==(const Diagnostics&) const = default;
 };
@@ -114,4 +130,10 @@ std::optional<Error> validatePlan(const Plan& plan, const Source& expectedSource
 // transients or consulting engine state. Cancelled work returns no plan.
 Result makePlan(const Source& source, const AnalysisResult& analysis,
                 const Config& config = {}, const AnalysisCancellationToken* cancellation = nullptr);
+
+// Uses reliable, identity-matched beat phase only as bounded evidence when
+// ranking real transient candidates. It never creates or moves a boundary.
+Result makeHybridPlan(const Source& source, const AnalysisResult& analysis,
+                      const beat_grid::BeatGrid* grid, const Config& config = {},
+                      const AnalysisCancellationToken* cancellation = nullptr);
 }

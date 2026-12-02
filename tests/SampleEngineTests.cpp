@@ -201,6 +201,8 @@ public:
             AudioImporter importer;
             auto result = importer.load(file);
             expect(result.succeeded(), result.error);
+            expect(result.decoderFormatName.isNotEmpty());
+            expect(result.sourceBitsPerSample > 0);
             if (result.succeeded())
             {
                 expectEquals(result.sample->metadata().channelCount, 2);
@@ -221,6 +223,8 @@ public:
             auto result = cafImporter.load(caf);
 #if JUCE_MAC || JUCE_IOS
             expect(result.succeeded(), result.error);
+            expect(result.decoderFormatName.isNotEmpty());
+            expect(result.sourceBitsPerSample > 0);
             if (result.succeeded())
             {
                 expectEquals(result.sample->metadata().channelCount, 1);

@@ -59,6 +59,8 @@ AudioImportResult AudioImporter::load(const juce::File& file,
             : "The audio file is damaged or could not be decoded.";
         return result;
     }
+    result.decoderFormatName = reader->getFormatName();
+    result.sourceBitsPerSample = static_cast<int>(reader->bitsPerSample);
     if ((reader->numChannels != 1 && reader->numChannels != 2)
         || reader->lengthInSamples <= 0
         || !std::isfinite(reader->sampleRate) || reader->sampleRate <= 0.0

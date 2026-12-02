@@ -298,6 +298,7 @@ Result Estimator::estimate(const Input& input, const Config& config)
     Result result;
     result.grid.sampleId = input.sampleId;
     result.grid.sampleRevision = input.sampleRevision;
+    result.grid.analysisGeneration = input.analysisGeneration;
     result.grid.totalFrames = input.totalFrames;
     result.grid.sampleRate = input.sampleRate;
 

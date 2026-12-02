@@ -319,3 +319,45 @@ SliceId SliceEngine::allocateId() noexcept
         return 0;
     return nextSliceId++;
 }
+
+bool SliceEngine::replaceAll(std::uint64_t expectedSampleId, std::uint64_t expectedRevision,
+                             std::span<const std::int64_t> boundaries)
+{
+    if (sourceSampleId == 0 || sourceSampleId != expectedSampleId || stateRevision != expectedRevision
+        || stateRevision == std::numeric_limits<std::uint64_t>::max() || boundaries.size() < 2
+        || boundaries.front() != 0 || boundaries.back() != sourceSampleCount)
+        return false;
+
+    std::vector<Slice> staged;
+    auto stagedNextId = nextSliceId;
+    try
+    {
+        staged.reserve(boundaries.size() - 1);
+        auto existing = sliceList.begin();
+        for (std::size_t i = 1; i < boundaries.size(); ++i)
+        {
+            const auto start = boundaries[i - 1];
+            const auto end = boundaries[i];
+            if (end <= start || end > sourceSampleCount || end - start < minimumLength)
+                return false;
+            while (existing != sliceList.end() && existing->startSample < start)
+                ++existing;
+            if (existing != sliceList.end() && existing->startSample == start && existing->endSample == end)
+                staged.push_back(*existing);
+            else
+            {
+                if (stagedNextId == std::numeric_limits<SliceId>::max())
+                    return false;
+                staged.push_back(makeSlice(stagedNextId++, start, end));
+            }
+        }
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
+    sliceList.swap(staged);
+    nextSliceId = stagedNextId;
+    ++stateRevision;
+    return true;
+}

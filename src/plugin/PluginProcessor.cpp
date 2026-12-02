@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "../auto_slicing/NativeConservative.h"
+#include <chrono>
 #include <new>
 
 CreativeSamplerAudioProcessor::CreativeSamplerAudioProcessor()
@@ -20,6 +22,9 @@ CreativeSamplerAudioProcessor::~CreativeSamplerAudioProcessor()
     // already running on the message thread. Hold the manager lock through teardown.
     juce::MessageManagerLock messageManagerLock;
     stopTimer();
+    cancelAutoSlice();
+    if (autoSliceWorker.valid())
+        autoSliceWorker.wait();
     importService.shutdown();
     analysisCoordinator.shutdown();
     playbackEngine.reclaimRetired();
@@ -88,6 +93,7 @@ CreativeSamplerAudioProcessor::createParameterLayout()
 
 void CreativeSamplerAudioProcessor::importFile(const juce::File& file)
 {
+    cancelAutoSlice();
     currentImportStatusKind = ImportStatus::loading;
     currentImportStatus = "Loading " + file.getFileName() + "…";
     importService.loadAsync(file);
@@ -129,6 +135,7 @@ void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
     sampleMetadata = sample->metadata();
     waveform = std::move(result.waveform);
     currentSample = sample;
+    ++autoSliceSourceRevision;
     const auto sampleId = AnalysisCoordinator::createSampleId();
     (void) sliceEngine.setSample(sampleId, sample->metadata().sampleCount);
     slicePlaybackEngine.setCurrentSampleId(sampleId);
@@ -156,6 +163,7 @@ void CreativeSamplerAudioProcessor::timerCallback()
 {
     playbackEngine.reclaimRetired();
     slicePlaybackEngine.reclaimRetired();
+    pollAutoSlice();
     publishSliceSnapshotIfNeeded();
 }
 
@@ -184,4 +192,93 @@ void CreativeSamplerAudioProcessor::publishSliceSnapshotIfNeeded()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new CreativeSamplerAudioProcessor();
+}
+
+auto_slicing::Source CreativeSamplerAudioProcessor::autoSliceSource(AnalysisIdentity identity) const noexcept
+{
+    if (!currentSample || identity.sampleId != sliceEngine.sampleId())
+        return {};
+    const auto& metadata = currentSample->metadata();
+    return { identity.sampleId, autoSliceSourceRevision, identity.generation,
+             metadata.sampleCount, metadata.sampleRate };
+}
+
+void CreativeSamplerAudioProcessor::cancelAutoSlice() noexcept
+{
+    autoSliceSession.invalidate();
+    queuedAutoSlice.reset();
+    if (autoSliceCancellation)
+        autoSliceCancellation->cancel();
+}
+
+bool CreativeSamplerAudioProcessor::requestConditionalAutoSlice()
+{
+    if (!juce::MessageManager::existsAndIsCurrentThread() || currentImportStatusKind != ImportStatus::ready)
+        return false;
+    try
+    {
+        auto analysis = analysisCoordinator.latestResult();
+        if (analysis.status != AnalysisStatus::completed)
+            return false;
+        const auto source = autoSliceSource(analysis.identity);
+        const auto ticket = autoSliceSession.begin(source, sliceEngine);
+        if (!ticket)
+            return false;
+        if (autoSliceCancellation)
+            autoSliceCancellation->cancel();
+        auto_slicing::Config config;
+        config.engineMinimumFrames = sliceEngine.minimumSliceLength();
+        queuedAutoSlice = AutoSliceJob { *ticket, currentSample, std::move(analysis), config };
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
+}
+
+void CreativeSamplerAudioProcessor::pollAutoSlice()
+{
+    if (autoSliceWorker.valid())
+    {
+        if (autoSliceWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        try
+        {
+            auto done = autoSliceWorker.get();
+            const auto stamp = analysisCoordinator.latestStamp();
+            if (done.plan && stamp.status == AnalysisStatus::completed
+                && autoSliceSession.apply(done.ticket, autoSliceSource(stamp.identity), *done.plan,
+                                          currentSample, sliceEngine, slicePlaybackEngine))
+                publishedSliceRevision = sliceEngine.revision();
+        }
+        catch (const std::exception&)
+        {
+            // Failure leaves all existing slices and playback intact.
+        }
+        autoSliceCancellation.reset();
+    }
+    if (!queuedAutoSlice)
+        return;
+    auto job = std::move(*queuedAutoSlice);
+    queuedAutoSlice.reset();
+    const auto stamp = analysisCoordinator.latestStamp();
+    if (sliceEngine.revision() != job.ticket.sliceRevision || stamp.status != AnalysisStatus::completed
+        || autoSliceSource(stamp.identity) != job.ticket.source)
+        return;
+    try
+    {
+        autoSliceCancellation = std::make_shared<AnalysisCancellationToken>();
+        autoSliceWorker = std::async(std::launch::async,
+            [work = std::move(job), token = autoSliceCancellation]
+            {
+                auto result = auto_slicing::conservative::makeNativePlan(
+                    work.ticket.source, *work.sample, work.analysis, work.config, false, token.get());
+                return AutoSliceCompletion { work.ticket, std::move(result.selection.chosen) };
+            });
+    }
+    catch (const std::exception&)
+    {
+        autoSliceCancellation.reset();
+    }
 }

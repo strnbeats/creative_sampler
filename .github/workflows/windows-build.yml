@@ -26,14 +26,42 @@ jobs:
           path: JUCE
           submodules: recursive
 
+      - name: Install WebView2 SDK for JUCE
+        shell: pwsh
+        run: |
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force
+          $source = Get-PackageSource -Name nugetRepository -ProviderName NuGet -ErrorAction SilentlyContinue
+          if (-not $source) {
+            Register-PackageSource -ProviderName NuGet -Name nugetRepository -Location https://www.nuget.org/api/v2 -Trusted
+          }
+          Install-Package Microsoft.Web.WebView2 -Scope CurrentUser -RequiredVersion 1.0.3485.44 -Source nugetRepository -Force
+
       - name: Configure x64 Release build
-        run: cmake -S . -B build -A x64 "-DJUCE_SOURCE_DIR=${{ github.workspace }}/JUCE" -DBUILD_TESTING=ON
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_SOURCE_DIR=${{ github.workspace }}/JUCE" -DBUILD_TESTING=ON
 
       - name: Build VST3, Standalone, and tests
-        run: cmake --build build --config Release --target CreativeSampler_VST3 CreativeSampler_Standalone CreativeSamplerTests --parallel 4
+        run: cmake --build build --config Release --target CreativeSampler_VST3 CreativeSampler_Standalone CreativeSamplerTests AutoSlicingValidationRunner ConservativePrototypeReplay SliceQualityDiagnosticsTests NativeConservativeIntegrationTests --parallel 4
 
       - name: Run tests
         run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Verify Windows x64 VST3 bundle
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $PWD 'build\CreativeSampler_artefacts\Release\VST3\Creative Sampler.vst3'
+          $binary = Join-Path $bundle 'Contents\x86_64-win\Creative Sampler.vst3'
+          $moduleInfo = Join-Path $bundle 'Contents\Resources\moduleinfo.json'
+          if (-not (Test-Path $binary -PathType Leaf)) {
+            Get-ChildItem $bundle -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length
+            throw "Missing Windows x64 VST3 binary: $binary"
+          }
+          if ((Get-Item $binary).Length -le 0) {
+            throw "Windows x64 VST3 binary is empty: $binary"
+          }
+          if (-not (Test-Path $moduleInfo -PathType Leaf)) {
+            throw "Missing VST3 module metadata: $moduleInfo"
+          }
+          Get-Item $binary, $moduleInfo | Select-Object FullName, Length
 
       - name: Upload Windows VST3
         uses: actions/upload-artifact@v4

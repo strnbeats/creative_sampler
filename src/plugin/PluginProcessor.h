@@ -9,6 +9,8 @@
 #include "../playback/SamplePlaybackEngine.h"
 #include "../playback/SlicePlaybackEngine.h"
 #include "../slice/SliceEngine.h"
+#include "../auto_slicing/AutoSliceSession.h"
+#include <future>
 #include <optional>
 #include <limits>
 
@@ -44,6 +46,8 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     void importFile(const juce::File& file);
+    // Explicit internal message-thread entry point. Import/UI do not call it.
+    bool requestConditionalAutoSlice();
     void playSample() noexcept { playbackEngine.play(); }
     void stopSample() noexcept { playbackEngine.stop(); slicePlaybackEngine.stopVoices(); }
     juce::AudioProcessorValueTreeState& parameterState() noexcept { return parameters; }
@@ -70,6 +74,27 @@ private:
     void handleImportResult(AudioImportResult result);
     void publishSliceSnapshotIfNeeded();
     void timerCallback() override;
+    void pollAutoSlice();
+    void cancelAutoSlice() noexcept;
+    auto_slicing::Source autoSliceSource(AnalysisIdentity identity) const noexcept;
+
+    struct AutoSliceJob
+    {
+        auto_slicing::AutoSliceSession::Ticket ticket;
+        SampleHandle sample;
+        AnalysisResult analysis;
+        auto_slicing::Config config;
+    };
+    struct AutoSliceCompletion
+    {
+        auto_slicing::AutoSliceSession::Ticket ticket;
+        std::optional<auto_slicing::Plan> plan;
+    };
+    auto_slicing::AutoSliceSession autoSliceSession;
+    std::uint64_t autoSliceSourceRevision = 0;
+    std::optional<AutoSliceJob> queuedAutoSlice;
+    std::shared_ptr<AnalysisCancellationToken> autoSliceCancellation;
+    std::future<AutoSliceCompletion> autoSliceWorker;
 
     juce::AudioProcessorValueTreeState parameters;
     std::atomic<float>* volumeParameter = nullptr;
