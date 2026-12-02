@@ -106,6 +106,13 @@ target_compile_definitions(CreativeSampler PUBLIC
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
 )
+if (WIN32)
+    # NEEDS_WEBVIEW2 finds and links the SDK; this definition enables JUCE's
+    # WebView2 API (including the resource provider) and static loader path.
+    target_compile_definitions(CreativeSampler PUBLIC
+        JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
+    )
+endif()
 if (CREATIVE_SAMPLER_USE_UI_V2)
     target_compile_definitions(CreativeSampler PRIVATE CREATIVE_SAMPLER_USE_UI_V2=1)
 else()
