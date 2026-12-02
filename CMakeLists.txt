@@ -11,15 +11,25 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_program(NPM_EXECUTABLE npm REQUIRED)
 execute_process(COMMAND ${NPM_EXECUTABLE} run build
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/web-ui"
-    RESULT_VARIABLE WEB_UI_BUILD_RESULT)
+    RESULT_VARIABLE WEB_UI_BUILD_RESULT
+    OUTPUT_VARIABLE WEB_UI_BUILD_OUTPUT
+    ERROR_VARIABLE WEB_UI_BUILD_ERROR)
 if (NOT WEB_UI_BUILD_RESULT EQUAL 0)
-    message(FATAL_ERROR "Creative Sampler Web UI production build failed")
+    message(FATAL_ERROR
+        "Creative Sampler Web UI production build failed (result: ${WEB_UI_BUILD_RESULT})\n"
+        "stdout:\n${WEB_UI_BUILD_OUTPUT}\n"
+        "stderr:\n${WEB_UI_BUILD_ERROR}")
 endif()
 execute_process(COMMAND ${NPM_EXECUTABLE} run build:v2
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/web-ui"
-    RESULT_VARIABLE WEB_UI_V2_BUILD_RESULT)
+    RESULT_VARIABLE WEB_UI_V2_BUILD_RESULT
+    OUTPUT_VARIABLE WEB_UI_V2_BUILD_OUTPUT
+    ERROR_VARIABLE WEB_UI_V2_BUILD_ERROR)
 if (NOT WEB_UI_V2_BUILD_RESULT EQUAL 0)
-    message(FATAL_ERROR "Creative Sampler UI-v2 production build failed")
+    message(FATAL_ERROR
+        "Creative Sampler UI-v2 production build failed (result: ${WEB_UI_V2_BUILD_RESULT})\n"
+        "stdout:\n${WEB_UI_V2_BUILD_OUTPUT}\n"
+        "stderr:\n${WEB_UI_V2_BUILD_ERROR}")
 endif()
 
 # JUCE can be supplied either as an installed CMake package or as a source tree.
