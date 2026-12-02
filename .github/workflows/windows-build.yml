@@ -59,7 +59,31 @@ jobs:
           Get-Item $header, $library | Select-Object FullName, Length
 
       - name: Configure x64 Release build
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_SOURCE_DIR=${{ github.workspace }}/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=${{ runner.temp }}/webview2-packages" -DBUILD_TESTING=ON
+        shell: pwsh
+        run: |
+          $configureLog = Join-Path $env:RUNNER_TEMP 'cmake-configure.log'
+          $configureArgs = @(
+            '-S', '.',
+            '-B', 'build',
+            '-G', 'Visual Studio 17 2022',
+            '-A', 'x64',
+            "-DJUCE_SOURCE_DIR=$env:GITHUB_WORKSPACE/JUCE",
+            "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:RUNNER_TEMP/webview2-packages",
+            '-DBUILD_TESTING=ON'
+          )
+          & cmake @configureArgs *> $configureLog
+          $configureExit = $LASTEXITCODE
+          Get-Content $configureLog
+          if ($configureExit -ne 0) {
+            $diagnostic = (Select-String -Path $configureLog -Pattern 'CMake Error|Could NOT|npm ERR|not found|error:' |
+              Select-Object -Last 8 | ForEach-Object { $_.Line }) -join ' | '
+            if ([string]::IsNullOrWhiteSpace($diagnostic)) {
+              $diagnostic = (Get-Content $configureLog -Tail 8) -join ' | '
+            }
+            $diagnostic = $diagnostic.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=CMake configure failed::$diagnostic"
+            exit $configureExit
+          }
 
       - name: Build VST3, Standalone, and tests
         run: cmake --build build --config Release --target CreativeSampler_VST3 CreativeSampler_Standalone CreativeSamplerTests AutoSlicingValidationRunner ConservativePrototypeReplay SliceQualityDiagnosticsTests NativeConservativeIntegrationTests --parallel 4
