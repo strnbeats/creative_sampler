@@ -78,11 +78,9 @@ jobs:
           $configureExit = $LASTEXITCODE
           Get-Content $configureLog
           if ($configureExit -ne 0) {
-            $diagnostic = (Select-String -Path $configureLog -Pattern 'CMake Error|Could NOT|npm ERR|not found|error:' |
-              Select-Object -Last 8 | ForEach-Object { $_.Line }) -join ' | '
-            if ([string]::IsNullOrWhiteSpace($diagnostic)) {
-              $diagnostic = (Get-Content $configureLog -Tail 8) -join ' | '
-            }
+            # Keep the child-process output preceding CMake's fatal summary;
+            # filtering only lines containing "error" loses npm/TypeScript context.
+            $diagnostic = (Get-Content $configureLog -Tail 24) -join ' | '
             $diagnostic = $diagnostic.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::error title=CMake configure failed::$diagnostic"
             exit $configureExit
