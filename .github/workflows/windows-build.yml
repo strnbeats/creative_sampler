@@ -87,7 +87,31 @@ jobs:
           }
 
       - name: Build VST3, Standalone, and tests
-        run: cmake --build build --config Release --target CreativeSampler_VST3 CreativeSampler_Standalone CreativeSamplerTests AutoSlicingValidationRunner ConservativePrototypeReplay SliceQualityDiagnosticsTests NativeConservativeIntegrationTests --parallel 4
+        shell: pwsh
+        run: |
+          $buildLog = Join-Path $env:RUNNER_TEMP 'cmake-build.log'
+          $buildArgs = @(
+            '--build', 'build', '--config', 'Release',
+            '--target', 'CreativeSampler_VST3', 'CreativeSampler_Standalone', 'CreativeSamplerTests',
+              'AutoSlicingValidationRunner', 'ConservativePrototypeReplay', 'SliceQualityDiagnosticsTests',
+              'NativeConservativeIntegrationTests',
+            '--parallel', '4'
+          )
+          & cmake @buildArgs *> $buildLog
+          $buildExit = $LASTEXITCODE
+          Get-Content $buildLog
+          if ($buildExit -ne 0) {
+            $diagnostic = (Select-String -Path $buildLog -Pattern 'error C\d{4}|fatal error|error MSB\d+|LINK : fatal' -Context 1, 2 |
+              Select-Object -First 8 | ForEach-Object {
+                ($_.Context.PreContext + $_.Line + $_.Context.PostContext) -join ' | '
+              }) -join ' || '
+            if ([string]::IsNullOrWhiteSpace($diagnostic)) {
+              $diagnostic = (Get-Content $buildLog -Tail 30) -join ' | '
+            }
+            $diagnostic = $diagnostic.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows build failed::$diagnostic"
+            exit $buildExit
+          }
 
       - name: Run tests
         run: ctest --test-dir build -C Release --output-on-failure
