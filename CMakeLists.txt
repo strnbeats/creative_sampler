@@ -9,7 +9,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_program(NPM_EXECUTABLE npm REQUIRED)
-execute_process(COMMAND ${NPM_EXECUTABLE} run build
+if(WIN32)
+    # Node for Windows exposes npm as a .cmd shim. Use its command interpreter
+    # explicitly; CMake only made .bat/.cmd execute_process handling reliable in 4.0.
+    set(NPM_COMMAND cmd /c npm)
+else()
+    set(NPM_COMMAND "${NPM_EXECUTABLE}")
+endif()
+
+execute_process(COMMAND ${NPM_COMMAND} run build
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/web-ui"
     RESULT_VARIABLE WEB_UI_BUILD_RESULT
     OUTPUT_VARIABLE WEB_UI_BUILD_OUTPUT
@@ -20,7 +28,7 @@ if (NOT WEB_UI_BUILD_RESULT EQUAL 0)
         "stdout:\n${WEB_UI_BUILD_OUTPUT}\n"
         "stderr:\n${WEB_UI_BUILD_ERROR}")
 endif()
-execute_process(COMMAND ${NPM_EXECUTABLE} run build:v2
+execute_process(COMMAND ${NPM_COMMAND} run build:v2
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/web-ui"
     RESULT_VARIABLE WEB_UI_V2_BUILD_RESULT
     OUTPUT_VARIABLE WEB_UI_V2_BUILD_OUTPUT
