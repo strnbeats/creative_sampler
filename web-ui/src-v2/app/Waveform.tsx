@@ -12,15 +12,18 @@ const pitchNames = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A'
 const noteName = (note: number) => `${pitchNames[note % 12]}${Math.floor(note / 12) - 1}`;
 const pct = (value: number) => `${value * 100}%`;
 
-export function Waveform({ sample, waveform, slices, selected, select, transients, transport, mode, setMode, waveformError }: {
+export function Waveform({ sample, waveform, slices, selected, select, transients, transport, mode, setMode, waveformError,
+  editable = false, moveBoundary }: {
   sample: SampleMetadataDto; waveform: WaveformDto | null; slices: readonly SliceDto[];
   selected: SliceDto | null; select: (id: SliceId) => void;
   transients: Transients | null; transport: NativeSnapshot['sampleTransport'];
   mode: AmplitudeMode; setMode: (mode: AmplitudeMode) => void; waveformError: string | null;
+  editable?: boolean; moveBoundary?: (sliceId: SliceId, frame: number) => void;
 }) {
   const plotRef = useRef<HTMLDivElement>(null);
   const plateRef = useRef<HTMLElement>(null);
   const pressed = useRef<{ id: SliceId; x: number; y: number } | null>(null);
+  const draggedBoundary = useRef<{ id: SliceId; pointerId: number } | null>(null);
   const [width, setWidth] = useState(0);
   const [hovered, setHovered] = useState<SliceId | null>(null);
   const [focused, setFocused] = useState<SliceId | null>(null);
@@ -47,6 +50,19 @@ export function Waveform({ sample, waveform, slices, selected, select, transient
   const position = transport && Number.isFinite(transport.positionSamples)
     ? Math.min(1, Math.max(0, transport.positionSamples / totalFrames)) : null;
   const hasPeaks = waveform?.channels.some(channel => channel.length > 0) === true;
+
+  function finishBoundaryDrag(event: PointerEvent<HTMLButtonElement>) {
+    const drag = draggedBoundary.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    draggedBoundary.current = null;
+    const rect = plotRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0) {
+      const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+      moveBoundary?.(drag.id, Math.round(ratio * totalFrames));
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+  }
 
   useLayoutEffect(() => {
     const plot = plotRef.current;
@@ -121,6 +137,18 @@ export function Waveform({ sample, waveform, slices, selected, select, transient
             </button>;
           })}
         </div>
+        {editable && slices.slice(0, -1).map((slice, index) => <button key={`edge-${slice.id}`}
+          className="boundary-handle" type="button" aria-label={`Move boundary after slice ${index + 1}`}
+          title="Drag to move this shared slice boundary" style={{ left: pct(slice.endSample / totalFrames) }}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault(); event.stopPropagation();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            draggedBoundary.current = { id: slice.id, pointerId: event.pointerId };
+          }} onPointerUp={finishBoundaryDrag}
+          onPointerCancel={() => { draggedBoundary.current = null; }}
+          onLostPointerCapture={() => { draggedBoundary.current = null; }}
+          onClick={event => event.stopPropagation()} />)}
         {!hasPeaks && <span className="wave-status" role="status">{waveformError ?? 'Waiting for waveform…'}</span>}
         <TransientLane marks={marks} duration={sample.durationSeconds} />
         {position !== null && <div className={`playhead${transport?.status === 'playing' ? ' is-playing' : ''}`}

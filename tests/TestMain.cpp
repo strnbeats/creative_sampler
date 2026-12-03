@@ -15,6 +15,9 @@
 
 #include "SliceParametersPanelTests.h"
 
+juce::UnitTest* getBasicFxProcessorTest();
+juce::UnitTest* getUiV2SliceEditCommandTest();
+
 int main(int argc, char** argv)
 {
     if (argc > 1 && juce::String(argv[1]) == "--benchmark")
@@ -80,6 +83,8 @@ int main(int argc, char** argv)
     tests.add(getUiV2TransportCommandTest());
     tests.add(getSlicePlaybackEngineTest());
     tests.add(getSampleEngineTest());
+    tests.add(getBasicFxProcessorTest());
+    tests.add(getUiV2SliceEditCommandTest());
     runner.runTests(tests);
 
     auto failures = 0;

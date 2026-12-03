@@ -1,4 +1,4 @@
-import { BridgeCommandError, protocolVersion, type CommandAck, type NativeSnapshot, type RequestId, type SampleId, type SetSliceParameterRequest, type TransportAction, type TransportCommandResult, type TransportDto, type WaveformDto } from './protocol.ts';
+import { BridgeCommandError, protocolVersion, type CommandAck, type NativeSnapshot, type RequestId, type SampleId, type SetSliceParameterRequest, type SliceEditRequest, type TransportAction, type TransportCommandResult, type TransportDto, type WaveformDto } from './protocol.ts';
 
 type JuceBackend = {
   emitEvent: (eventId: string, payload: unknown) => void;
@@ -107,5 +107,25 @@ export const nativeBridge = {
     const payload: SetSliceParameterRequest = { protocolVersion, requestId: id, ...command };
     const ack = await invoke<CommandAck<NativeSnapshot>>('setUiV2SliceParameter', payload);
     return unwrap('setUiV2SliceParameter', id, ack);
+  },
+  async setFxParameter(parameter: 'tone' | 'drive' | 'echo' | 'blend', value: number): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('setUiV2FxParameter', {
+      protocolVersion, requestId: id, parameter, value,
+    });
+    return unwrap('setUiV2FxParameter', id, ack);
+  },
+  async applyFxPreset(presetId: string): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('applyUiV2FxPreset', {
+      protocolVersion, requestId: id, presetId,
+    });
+    return unwrap('applyUiV2FxPreset', id, ack);
+  },
+  async editSlices(command: Omit<SliceEditRequest, 'protocolVersion' | 'requestId'>): Promise<NativeSnapshot> {
+    const id = requestId();
+    const payload: SliceEditRequest = { protocolVersion, requestId: id, ...command };
+    const ack = await invoke<CommandAck<NativeSnapshot>>('editUiV2Slices', payload);
+    return unwrap('editUiV2Slices', id, ack);
   },
 };

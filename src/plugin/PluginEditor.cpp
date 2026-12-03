@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "../ui/UiV2SliceParameterCommand.h"
+#include "../ui/UiV2SliceEditCommand.h"
 #include "../ui/UiV2TransportCommand.h"
 #include <algorithm>
 #include <BinaryData.h>
@@ -382,6 +383,67 @@ CreativeSamplerAudioProcessorEditor::CreativeSamplerAudioProcessorEditor(
             done(handleUiV2SliceParameterCommand(args[0], audioProcessor.sliceEngineForUi(),
                 [this](const juce::String& requestId) { return webViewV2Snapshot(requestId); }));
         })
+        .withNativeFunction("editUiV2Slices", [this](const juce::Array<juce::var>& args,
+                                                           juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            if (args.isEmpty())
+            {
+                done(ui_v2_slice_edit::error({}, "INVALID_ARGUMENT", "Missing slice edit request."));
+                return;
+            }
+            done(ui_v2_slice_edit::apply(args[0], audioProcessor.sliceEngineForUi(),
+                audioProcessor.sliceEngineForUi().sampleId(),
+                [this](const juce::String& requestId) { return webViewV2Snapshot(requestId); }));
+        })
+        .withNativeFunction("setUiV2FxParameter", [this](const juce::Array<juce::var>& args,
+                                                               juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            if (args.isEmpty())
+            {
+                done(makeV2Error({}, "INVALID_ARGUMENT", "Missing FX parameter request."));
+                return;
+            }
+            juce::String requestId, errorCode, errorMessage;
+            if (!getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode, errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            const auto parameter = request->getProperty("parameter").toString();
+            const auto rawValue = request->getProperty("value");
+            if ((!rawValue.isDouble() && !rawValue.isInt() && !rawValue.isInt64())
+                || !audioProcessor.setBasicFxParameter(parameter, static_cast<float>(rawValue))
+                || parameter == "")
+            {
+                done(makeV2Error(requestId, "INVALID_VALUE", "FX parameter name or value is invalid."));
+                return;
+            }
+            done(makeV2Ack(requestId, webViewV2Snapshot(requestId).getDynamicObject()->getProperty("result")));
+        })
+        .withNativeFunction("applyUiV2FxPreset", [this](const juce::Array<juce::var>& args,
+                                                           juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            if (args.isEmpty())
+            {
+                done(makeV2Error({}, "INVALID_ARGUMENT", "Missing FX preset request."));
+                return;
+            }
+            juce::String requestId, errorCode, errorMessage;
+            if (!getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode, errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            const auto presetId = request->getProperty("presetId").toString();
+            if (!audioProcessor.applyBasicFxPreset(presetId))
+            {
+                done(makeV2Error(requestId, "NOT_FOUND", "The requested built-in FX preset is not available."));
+                return;
+            }
+            done(webViewV2Snapshot(requestId));
+        })
         .withNativeFunction("importSampleV2", [this](const juce::Array<juce::var>& args,
                                                         juce::WebBrowserComponent::NativeFunctionCompletion done)
         {
@@ -658,7 +720,28 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
     app->setProperty("status", isLoading ? "loading" : isError ? "error" : "ready");
     app->setProperty("message", isLoading || isError || !audioProcessor.hasSample()
         ? juce::var(importStatus) : juce::var());
+    auto slicing = makeObject();
+    const auto autoStatus = audioProcessor.autoSliceStatusKind();
+    const auto autoStatusName = autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::waitingForAnalysis ? "analysing"
+        : autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::planning ? "slicing"
+        : autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::ready ? "ready"
+        : autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::fallback ? "fallback"
+        : autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::failed ? "failed"
+        : autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::stale ? "preserved"
+        : "idle";
+    slicing->setProperty("status", autoStatusName);
+    slicing->setProperty("message", audioProcessor.autoSliceStatus());
+    slicing->setProperty("sliceCount", static_cast<int>(audioProcessor.sliceEngineForUi().slices().size()));
+    app->setProperty("autoSlicing", juce::var(slicing.get()));
     snapshot->setProperty("app", juce::var(app.get()));
+    auto fx = makeObject();
+    const auto fxValues = audioProcessor.basicFxParameters();
+    fx->setProperty("presetName", audioProcessor.basicFxPresetName());
+    fx->setProperty("tone", fxValues.tone);
+    fx->setProperty("drive", fxValues.drive);
+    fx->setProperty("echo", fxValues.echo);
+    fx->setProperty("blend", fxValues.blend);
+    snapshot->setProperty("fx", juce::var(fx.get()));
 
     const auto sampleId = audioProcessor.sliceEngineForUi().sampleId();
     const auto* loadedMetadata = (!isLoading && audioProcessor.currentSampleMetadata())
@@ -879,7 +962,11 @@ void CreativeSamplerAudioProcessorEditor::publishUiV2Events()
     const auto analysisStamp = audioProcessor.currentAnalysisStamp();
     const auto fingerprint = uint64String(sampleId) + ":" + uint64String(sliceRevision) + ":"
         + audioProcessor.importStatus() + ":" + uint64String(analysisStamp.identity.sampleId) + ":"
-        + uint64String(analysisStamp.identity.generation) + ":" + analysisStatusName(analysisStamp.status);
+        + uint64String(analysisStamp.identity.generation) + ":" + analysisStatusName(analysisStamp.status)
+        + ":" + audioProcessor.autoSliceStatus() + ":" + juce::String(audioProcessor.basicFxParameters().tone)
+        + ":" + juce::String(audioProcessor.basicFxParameters().drive) + ":"
+        + juce::String(audioProcessor.basicFxParameters().echo) + ":"
+        + juce::String(audioProcessor.basicFxParameters().blend);
 
     if (fingerprint != lastUiV2Fingerprint)
     {

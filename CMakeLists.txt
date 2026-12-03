@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 project(CreativeSampler VERSION 0.1.0 LANGUAGES C CXX)
 
-option(CREATIVE_SAMPLER_USE_UI_V2 "Load the read-only React UI-v2 in the plugin editor" ON)
+option(CREATIVE_SAMPLER_USE_UI_V2 "Load the interactive React UI-v2 in the plugin editor" ON)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,7 @@ target_sources(CreativeSampler PRIVATE
     src/auto_slicing/BeatGridEstimator.cpp
     src/dsp/BandlimitedResampler.cpp
     src/dsp/ADSREnvelope.cpp
+    src/dsp/BasicFxProcessor.cpp
     src/sample/SampleStorage.cpp
     src/slice/SliceEngine.cpp
     src/import/AudioImportService.cpp
@@ -150,10 +151,12 @@ if (BUILD_TESTING)
         tests/TransientAnalyzerTests.cpp
         tests/SliceEngineTests.cpp
         tests/UiV2SliceParameterCommandTests.cpp
+        tests/UiV2SliceEditCommandTests.cpp
         tests/UiV2TransportCommandTests.cpp
         tests/SlicePlaybackEngineTests.cpp
         tests/ADSREnvelopeTests.cpp
         tests/SampleEngineTests.cpp
+        tests/BasicFxProcessorTests.cpp
         src/analysis/AnalysisCoordinator.cpp
         src/analysis/AnalysisTypes.cpp
         src/analysis/BPMAnalyzer.cpp
@@ -164,6 +167,7 @@ if (BUILD_TESTING)
         src/auto_slicing/BeatGridEstimator.cpp
         src/dsp/BandlimitedResampler.cpp
         src/dsp/ADSREnvelope.cpp
+        src/dsp/BasicFxProcessor.cpp
         src/sample/SampleStorage.cpp
         src/slice/SliceEngine.cpp
         src/import/AudioImportService.cpp

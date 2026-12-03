@@ -13,8 +13,14 @@ type BridgeViewState = {
 const initialState: BridgeViewState = { connection: 'connecting', snapshot: null, waveform: null, transport: null, error: null };
 
 function validateSnapshot(value: NativeSnapshot) {
+  const slicingStates = ['idle', 'analysing', 'slicing', 'ready', 'fallback', 'failed', 'preserved'];
   return value?.protocolVersion === 2 && value.type === 'snapshot'
     && typeof value.sequence === 'string' && /^\d+$/.test(value.sequence)
+    && typeof value.app?.autoSlicing?.message === 'string'
+    && slicingStates.includes(value.app.autoSlicing.status)
+    && Number.isSafeInteger(value.app.autoSlicing.sliceCount) && value.app.autoSlicing.sliceCount >= 0
+    && typeof value.fx?.presetName === 'string'
+    && [value.fx.tone, value.fx.drive, value.fx.echo, value.fx.blend].every(Number.isFinite)
     && Array.isArray(value.slices)
     && (value.sample === null || (typeof value.sample.id === 'string'
       && Number.isFinite(value.sample.sampleRate) && Number.isFinite(value.sample.sampleCount)))

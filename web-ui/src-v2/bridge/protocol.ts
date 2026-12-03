@@ -16,9 +16,14 @@ export type SetSliceParameterRequest = {
   value: number;
 };
 
+export type SliceEditRequest = {
+  protocolVersion: typeof protocolVersion; requestId: RequestId; sampleId: SampleId;
+  revision: Revision; sliceId: SliceId; action: 'split' | 'deleteBoundary' | 'moveEnd'; frame?: number;
+};
+
 export type BridgeErrorCode = 'UNSUPPORTED_PROTOCOL' | 'INVALID_ARGUMENT' | 'NO_SAMPLE'
   | 'INVALID_PARAMETER' | 'INVALID_VALUE' | 'STALE_SAMPLE' | 'STALE_REVISION'
-  | 'SLICE_NOT_FOUND' | 'NOT_FOUND' | 'INTERNAL';
+  | 'SLICE_NOT_FOUND' | 'NOT_FOUND' | 'INVALID_OPERATION' | 'INVALID_PLAN' | 'INTERNAL';
 
 export type BridgeError = {
   code: BridgeErrorCode;
@@ -87,7 +92,9 @@ export type NativeSnapshot = {
   protocolVersion: typeof protocolVersion;
   type: 'snapshot';
   sequence: Revision;
-  app: { status: 'ready' | 'loading' | 'error'; message: string | null };
+  app: { status: 'ready' | 'loading' | 'error'; message: string | null;
+    autoSlicing: { status: 'idle' | 'analysing' | 'slicing' | 'ready' | 'fallback' | 'failed' | 'preserved'; message: string; sliceCount: number } };
+  fx: { presetName: string; tone: number; drive: number; echo: number; blend: number };
   sample: SampleMetadataDto | null;
   sliceRevision: Revision | null;
   slices: SliceDto[];
