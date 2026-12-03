@@ -13,7 +13,7 @@ public:
     void prepare(double outputSampleRate) noexcept;
     bool start(const SlicePlaybackSnapshot* snapshot, std::size_t regionIndex,
                int midiNote, int velocity, double outputSampleRate,
-               std::uint64_t startFrame) noexcept;
+               std::uint64_t startFrame, std::size_t voiceSlot = 0) noexcept;
     void noteOff() noexcept;
     bool renderFrame(float& left, float& right) noexcept;
 
@@ -29,6 +29,7 @@ public:
 private:
     const SlicePlaybackSnapshot* sourceSnapshot = nullptr;
     std::size_t sourceRegionIndex = 0;
+    std::size_t sourceVoiceSlot = 0;
     double sourcePosition = 0.0;
     double sourceStep = 1.0;
     double outputRate = 44100.0;

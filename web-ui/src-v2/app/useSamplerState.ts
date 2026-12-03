@@ -21,6 +21,17 @@ function validateSnapshot(value: NativeSnapshot) {
     && Number.isSafeInteger(value.app.autoSlicing.sliceCount) && value.app.autoSlicing.sliceCount >= 0
     && typeof value.fx?.presetName === 'string'
     && [value.fx.tone, value.fx.drive, value.fx.echo, value.fx.blend].every(Number.isFinite)
+    && typeof value.fx.factory?.presetId === 'string'
+    && typeof value.fx.factory?.presetName === 'string'
+    && typeof value.fx.factory?.revision === 'string'
+    && /^\d+$/.test(value.fx.factory.revision)
+    && typeof value.fx.factory?.pending === 'boolean'
+    && typeof value.fx.factory?.error === 'string'
+    && Array.isArray(value.fx.factory?.macros) && value.fx.factory.macros.length === 6
+    && value.fx.factory.macros.every(macro => typeof macro.label === 'string'
+      && typeof macro.hint === 'string' && typeof macro.material === 'string'
+      && Number.isFinite(macro.initialValue) && Number.isFinite(macro.value)
+      && Array.isArray(macro.targets) && macro.targets.every(target => typeof target === 'string'))
     && Array.isArray(value.slices)
     && (value.sample === null || (typeof value.sample.id === 'string'
       && Number.isFinite(value.sample.sampleRate) && Number.isFinite(value.sample.sampleCount)))

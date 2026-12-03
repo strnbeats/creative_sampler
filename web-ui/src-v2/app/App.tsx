@@ -3,6 +3,7 @@ import { nativeBridge } from '../bridge/nativeBridge';
 import type { SliceId, TransportAction } from '../bridge/protocol';
 import { Inspector } from './Inspector';
 import { FxPanel } from './FxPanel';
+import { FactoryFxPanel } from './FactoryFxPanel';
 import { SliceEditControls } from './SliceEditControls';
 import { SourceHeader } from './SourceHeader';
 import { Transport } from './Transport';
@@ -21,8 +22,8 @@ export function App() {
   const sampleCount = sample?.sampleCount ?? 0;
   const analysis = sample && snapshot?.analysis?.sampleId === sampleId ? snapshot?.analysis ?? null : null;
   const [mode, setMode] = useState<AmplitudeMode>('linear');
-  const [viewMode, setViewMode] = useState<'basic' | 'advanced'>('basic');
   const [importError, setImportError] = useState<string | null>(null);
+  const [workspaceModeError, setWorkspaceModeError] = useState<string | null>(null);
   const [transportBusy, setTransportBusy] = useState(false);
   const [transportError, setTransportError] = useState<string | null>(null);
   const activeSampleId = useRef(sampleId ?? null);
@@ -44,9 +45,10 @@ export function App() {
     ? integration.transport?.sampleId === sampleId ? integration.transport : snapshot?.sampleTransport ?? null
     : null;
   const bridgeUnavailable = integration.connection !== 'connected';
+  const viewMode = snapshot?.app.workspaceMode ?? 'basic';
   const importDisabled = bridgeUnavailable || loading;
   const nativeImportError = snapshot?.app.status === 'error' ? snapshot.app.message : null;
-  const message = importError ?? nativeImportError ?? (bridgeUnavailable ? integration.error : null);
+  const message = workspaceModeError ?? importError ?? nativeImportError ?? (bridgeUnavailable ? integration.error : null);
 
   const importSample = async () => {
     setImportError(null);
@@ -57,6 +59,13 @@ export function App() {
     }
   };
   const onImport = () => void importSample();
+  const setViewMode = (nextMode: 'basic' | 'advanced') => {
+    setWorkspaceModeError(null);
+    void nativeBridge.setWorkspaceMode(nextMode).then(integration.acceptSnapshot).catch(error => {
+      setWorkspaceModeError(error instanceof Error ? error.message : String(error));
+      integration.refreshSnapshot();
+    });
+  };
   const onTransportAction = async (action: TransportAction) => {
     if (!sample || transportBusy) return;
     const requestedSampleId = sample.id;
@@ -198,7 +207,7 @@ function BasicWorkspace({ sample, slices, autoSlicing, fx, acceptSnapshot, refre
       </div>}
       <p className="kit-hint">Play the mapped notes from your DAW MIDI keyboard. Advanced opens the same slices for editing.</p>
     </section>
-    <FxPanel fx={fx} acceptSnapshot={acceptSnapshot} refresh={refresh} />
+    <FactoryFxPanel factory={fx.factory} acceptSnapshot={acceptSnapshot} refresh={refresh} />
   </section>;
 }
 

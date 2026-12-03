@@ -22,6 +22,15 @@ std::optional<AutoSliceSession::Ticket> AutoSliceSession::begin(const Source& so
 bool AutoSliceSession::apply(const Ticket& ticket, const Source& expected, const Plan& plan,
                              SampleHandle sample, SliceEngine& engine, SlicePlaybackEngine& playback)
 {
+    return applyToModel(ticket, expected, plan, std::move(sample), engine, &playback);
+}
+
+bool AutoSliceSession::applyToModel(const Ticket& ticket, const Source& expected, const Plan& plan,
+                                    SampleHandle sample, SliceEngine& engine,
+                                    SlicePlaybackEngine* activePlayback,
+                                    const fx::ChainState* sliceFx, double outputSampleRate,
+                                    std::uint64_t sliceFxRevision)
+{
     if (!latest || *latest != ticket || expected != ticket.source
         || engine.revision() != ticket.sliceRevision || engine.sampleId() != expected.sampleId
         || !sample || sample->metadata().sampleCount != expected.totalFrames
@@ -39,9 +48,14 @@ bool AutoSliceSession::apply(const Ticket& ticket, const Source& expected, const
         if (!staged.replaceAll(ticket.source.sampleId, ticket.sliceRevision,
                                std::span(boundaries).first(plan.boundaries.size())))
             return false;
-        auto snapshot = SlicePlaybackSnapshot::create(std::move(sample), expected.sampleId, staged);
-        if (!playback.publishSnapshot(std::move(snapshot)))
-            return false;
+        if (activePlayback != nullptr)
+        {
+            auto snapshot = SlicePlaybackSnapshot::create(std::move(sample), expected.sampleId,
+                                                          staged, sliceFx, outputSampleRate,
+                                                          nullptr, sliceFxRevision);
+            if (!activePlayback->publishSnapshot(std::move(snapshot)))
+                return false;
+        }
 
         // Snapshot and model are built before publication. No callback/message
         // can observe the control model here. After accepted publication the

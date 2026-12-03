@@ -3,6 +3,8 @@
 #include "AutoSlicePlanner.h"
 #include "../sample/SampleStorage.h"
 
+namespace fx { struct ChainState; }
+
 class SliceEngine;
 class SlicePlaybackEngine;
 
@@ -25,6 +27,11 @@ public:
     void invalidate() noexcept { latest.reset(); }
     bool apply(const Ticket&, const Source& expected, const Plan&, SampleHandle,
                SliceEngine&, SlicePlaybackEngine&);
+    bool applyToModel(const Ticket&, const Source& expected, const Plan&, SampleHandle,
+                      SliceEngine&, SlicePlaybackEngine* activePlayback,
+                      const fx::ChainState* sliceFx = nullptr,
+                      double outputSampleRate = 44100.0,
+                      std::uint64_t sliceFxRevision = 0);
 
 private:
     std::uint64_t serial = 0;

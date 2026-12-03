@@ -339,6 +339,36 @@ CreativeSamplerAudioProcessorEditor::CreativeSamplerAudioProcessorEditor(
                 done(webViewV2Snapshot(requestId));
             }
         })
+        .withNativeFunction("setUiV2WorkspaceMode", [this](const juce::Array<juce::var>& args,
+                                                               juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            if (args.isEmpty())
+            {
+                done(makeV2Error({}, "INVALID_ARGUMENT", "Missing workspace mode request."));
+                return;
+            }
+            juce::String requestId, errorCode, errorMessage;
+            if (!getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode, errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            const auto modeName = request->getProperty("mode").toString();
+            if (modeName != "basic" && modeName != "advanced")
+            {
+                done(makeV2Error(requestId, "INVALID_VALUE", "Workspace mode must be basic or advanced."));
+                return;
+            }
+            const auto mode = modeName == "advanced"
+                ? WorkspaceMode::advanced : WorkspaceMode::basic;
+            if (!audioProcessor.setWorkspaceMode(mode))
+            {
+                done(makeV2Error(requestId, "INTERNAL", "Workspace mode could not be activated."));
+                return;
+            }
+            done(webViewV2Snapshot(requestId));
+        })
         .withNativeFunction("getUiV2Waveform", [this](const juce::Array<juce::var>& args,
                                                          juce::WebBrowserComponent::NativeFunctionCompletion done)
         {
@@ -443,6 +473,53 @@ CreativeSamplerAudioProcessorEditor::CreativeSamplerAudioProcessorEditor(
                 return;
             }
             done(webViewV2Snapshot(requestId));
+        })
+        .withNativeFunction("setUiV2FactoryPreset", [this](const juce::Array<juce::var>& args,
+                                                               juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            if (args.isEmpty())
+            {
+                done(makeV2Error({}, "INVALID_ARGUMENT", "Missing factory preset request."));
+                return;
+            }
+            juce::String requestId, errorCode, errorMessage;
+            if (!getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode, errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            if (!audioProcessor.setFactoryPreset(request->getProperty("presetId").toString()))
+            {
+                done(makeV2Error(requestId, "NOT_FOUND", "The requested factory preset is unavailable."));
+                return;
+            }
+            done(webViewV2Snapshot(requestId));
+        })
+        .withNativeFunction("setUiV2FactoryMacro", [this](const juce::Array<juce::var>& args,
+                                                            juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            if (args.isEmpty())
+            {
+                done(makeV2Error({}, "INVALID_ARGUMENT", "Missing factory macro request."));
+                return;
+            }
+            juce::String requestId, errorCode, errorMessage;
+            if (!getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode, errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            const auto slot = static_cast<int>(request->getProperty("slot"));
+            const auto rawValue = request->getProperty("value");
+            if ((!rawValue.isDouble() && !rawValue.isInt() && !rawValue.isInt64())
+                || !audioProcessor.setFactoryMacroParameter(slot, static_cast<float>(rawValue)))
+            {
+                done(makeV2Error(requestId, "INVALID_VALUE", "Factory macro slot or value is invalid."));
+                return;
+            }
+            done(makeV2Ack(requestId, webViewV2Snapshot(requestId).getDynamicObject()->getProperty("result")));
         })
         .withNativeFunction("importSampleV2", [this](const juce::Array<juce::var>& args,
                                                         juce::WebBrowserComponent::NativeFunctionCompletion done)
@@ -720,6 +797,8 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
     app->setProperty("status", isLoading ? "loading" : isError ? "error" : "ready");
     app->setProperty("message", isLoading || isError || !audioProcessor.hasSample()
         ? juce::var(importStatus) : juce::var());
+    app->setProperty("workspaceMode", audioProcessor.workspaceMode() == WorkspaceMode::advanced
+        ? "advanced" : "basic");
     auto slicing = makeObject();
     const auto autoStatus = audioProcessor.autoSliceStatusKind();
     const auto autoStatusName = autoStatus == CreativeSamplerAudioProcessor::AutoSliceStatus::waitingForAnalysis ? "analysing"
@@ -731,7 +810,7 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
         : "idle";
     slicing->setProperty("status", autoStatusName);
     slicing->setProperty("message", audioProcessor.autoSliceStatus());
-    slicing->setProperty("sliceCount", static_cast<int>(audioProcessor.sliceEngineForUi().slices().size()));
+    slicing->setProperty("sliceCount", static_cast<int>(audioProcessor.basicSliceEngine().slices().size()));
     app->setProperty("autoSlicing", juce::var(slicing.get()));
     snapshot->setProperty("app", juce::var(app.get()));
     auto fx = makeObject();
@@ -741,6 +820,31 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
     fx->setProperty("drive", fxValues.drive);
     fx->setProperty("echo", fxValues.echo);
     fx->setProperty("blend", fxValues.blend);
+    const auto factoryState = audioProcessor.factoryMacroDisplaySnapshot();
+    auto factory = makeObject();
+    factory->setProperty("presetId", juce::String::fromUTF8(factoryState.presetId.c_str()));
+    factory->setProperty("presetName", juce::String::fromUTF8(factoryState.presetName.c_str()));
+    factory->setProperty("revision", uint64String(factoryState.revision));
+    factory->setProperty("pending", factoryState.pending);
+    factory->setProperty("error", juce::String::fromUTF8(factoryState.error.c_str()));
+    juce::Array<juce::var> macroItems;
+    for (const auto& macro : factoryState.macros)
+    {
+        auto item = makeObject();
+        item->setProperty("label", juce::String::fromUTF8(macro.label.c_str()));
+        item->setProperty("hint", juce::String::fromUTF8(macro.hint.c_str()));
+        item->setProperty("material", juce::String::fromUTF8(macro.material.c_str()));
+        item->setProperty("initialValue", macro.initialValue);
+        item->setProperty("value", macro.value);
+        juce::Array<juce::var> targets;
+        for (const auto& target : macro.targets)
+            if (target.empty()) break;
+            else targets.add(juce::String::fromUTF8(target.c_str()));
+        item->setProperty("targets", targets);
+        macroItems.add(juce::var(item.get()));
+    }
+    factory->setProperty("macros", macroItems);
+    fx->setProperty("factory", juce::var(factory.get()));
     snapshot->setProperty("fx", juce::var(fx.get()));
 
     const auto sampleId = audioProcessor.sliceEngineForUi().sampleId();
@@ -960,13 +1064,23 @@ void CreativeSamplerAudioProcessorEditor::publishUiV2Events()
     const auto sampleId = audioProcessor.sliceEngineForUi().sampleId();
     const auto sliceRevision = audioProcessor.sliceEngineForUi().revision();
     const auto analysisStamp = audioProcessor.currentAnalysisStamp();
-    const auto fingerprint = uint64String(sampleId) + ":" + uint64String(sliceRevision) + ":"
+    auto fingerprint = uint64String(sampleId) + ":" + uint64String(sliceRevision) + ":"
         + audioProcessor.importStatus() + ":" + uint64String(analysisStamp.identity.sampleId) + ":"
         + uint64String(analysisStamp.identity.generation) + ":" + analysisStatusName(analysisStamp.status)
-        + ":" + audioProcessor.autoSliceStatus() + ":" + juce::String(audioProcessor.basicFxParameters().tone)
+        + ":" + audioProcessor.autoSliceStatus() + ":"
+        + (audioProcessor.workspaceMode() == WorkspaceMode::advanced ? "advanced" : "basic")
+        + ":" + juce::String(audioProcessor.basicFxParameters().tone)
         + ":" + juce::String(audioProcessor.basicFxParameters().drive) + ":"
         + juce::String(audioProcessor.basicFxParameters().echo) + ":"
         + juce::String(audioProcessor.basicFxParameters().blend);
+
+    const auto factoryState = audioProcessor.factoryMacroDisplaySnapshot();
+    fingerprint += ":" + juce::String::fromUTF8(factoryState.presetId.c_str()) + ":"
+        + juce::String(factoryState.revision) + ":"
+        + (factoryState.pending ? "pending" : "accepted") + ":"
+        + juce::String::fromUTF8(factoryState.error.c_str());
+    for (const auto& macro : factoryState.macros)
+        fingerprint += ":" + juce::String(macro.value, 4);
 
     if (fingerprint != lastUiV2Fingerprint)
     {

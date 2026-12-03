@@ -11,6 +11,8 @@ void SliceVoice::prepare(double sampleRate) noexcept
 
 void SliceVoice::reset() noexcept
 {
+    if (sourceSnapshot != nullptr)
+        sourceSnapshot->resetVoiceFx(sourceVoiceSlot);
     active = false;
     sourceSnapshot = nullptr;
     voiceMidiNote = -1;
@@ -19,7 +21,7 @@ void SliceVoice::reset() noexcept
 
 bool SliceVoice::start(const SlicePlaybackSnapshot* snapshot, std::size_t regionIndex,
                        int midiNote, int velocity, double outputSampleRate,
-                       std::uint64_t startFrame) noexcept
+                       std::uint64_t startFrame, std::size_t voiceSlot) noexcept
 {
     if (snapshot == nullptr || regionIndex >= snapshot->regions().size()
         || midiNote < 0 || midiNote > 127 || velocity <= 0 || velocity > 127
@@ -47,8 +49,11 @@ bool SliceVoice::start(const SlicePlaybackSnapshot* snapshot, std::size_t region
     if (!std::isfinite(step) || step <= 0.0)
         return false;
 
+    reset();
     sourceSnapshot = snapshot;
     sourceRegionIndex = regionIndex;
+    sourceVoiceSlot = voiceSlot;
+    snapshot->resetVoiceFx(voiceSlot);
     sourcePosition = static_cast<double>(region.startSample);
     sourceStep = step;
     outputRate = outputSampleRate;
@@ -104,9 +109,7 @@ bool SliceVoice::renderFrame(float& left, float& right) noexcept
     const auto remaining = (static_cast<double>(region.endSample) - sourcePosition) / sourceStep;
     if (remaining <= 0.0)
     {
-        active = false;
-        sourceSnapshot = nullptr;
-        voiceMidiNote = -1;
+        reset();
         return false;
     }
     const auto endSafetyFrames = std::max(1.0, outputRate * 0.005);
@@ -141,6 +144,8 @@ bool SliceVoice::renderFrame(float& left, float& right) noexcept
         left = firstValue * amplitude * leftPanGain;
         right = secondValue * amplitude * rightPanGain;
     }
+
+    sourceSnapshot->processVoiceFx(sourceVoiceSlot, left, right);
 
     sourcePosition += sourceStep;
     const auto reachedEnd = sourcePosition >= static_cast<double>(region.endSample);

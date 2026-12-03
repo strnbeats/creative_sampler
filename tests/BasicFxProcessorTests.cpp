@@ -46,6 +46,41 @@ public:
                     changed = changed || std::abs(audio.getSample(channel, frame)) > 1.0e-5f;
             expect(changed);
         }
+
+        beginTest("Tone and drive parameters produce distinct processed audio");
+        {
+            juce::AudioBuffer<float> input(1, 4096);
+            for (int frame = 0; frame < input.getNumSamples(); ++frame)
+                input.setSample(0, frame, 0.7f * std::sin(2.0f * juce::MathConstants<float>::pi
+                    * 900.0f * static_cast<float>(frame) / 48000.0f));
+            juce::AudioBuffer<float> dark(input), brightDriven(input);
+            BasicFxProcessor darkFx, brightFx;
+            darkFx.prepare(48000.0, 1);
+            brightFx.prepare(48000.0, 1);
+            darkFx.process(dark, { 0.0f, 0.0f, 0.0f, 1.0f });
+            brightFx.process(brightDriven, { 1.0f, 0.8f, 0.0f, 1.0f });
+            float difference = 0.0f;
+            for (int frame = 0; frame < input.getNumSamples(); ++frame)
+                difference += std::abs(dark.getSample(0, frame) - brightDriven.getSample(0, frame));
+            expect(difference > 1.0f);
+        }
+
+        beginTest("Echo control creates a delayed repeat while zero echo stays dry of repeats");
+        {
+            constexpr int frames = 15000;
+            juce::AudioBuffer<float> input(1, frames);
+            input.clear();
+            input.setSample(0, 0, 1.0f);
+            juce::AudioBuffer<float> noEcho(input), withEcho(input);
+            BasicFxProcessor dryFx, echoFx;
+            dryFx.prepare(48000.0, 1);
+            echoFx.prepare(48000.0, 1);
+            dryFx.process(noEcho, { 1.0f, 0.0f, 0.0f, 1.0f });
+            echoFx.process(withEcho, { 1.0f, 0.0f, 1.0f, 1.0f });
+            const auto delayedFrame = static_cast<int>(std::round(48000.0 * 0.28));
+            expect(std::abs(noEcho.getSample(0, delayedFrame)) < 1.0e-6f);
+            expect(std::abs(withEcho.getSample(0, delayedFrame)) > 1.0e-4f);
+        }
     }
 };
 }

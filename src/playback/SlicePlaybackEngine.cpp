@@ -7,6 +7,8 @@ static_assert(std::atomic<SlicePlaybackSnapshot*>::is_always_lock_free,
               "Slice snapshot handoff must use lock-free pointer atomics.");
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
               "Slice identity handoff must use lock-free 64-bit atomics.");
+static_assert(SlicePlaybackEngine::maximumVoices == fx::dsp::FxVoicePoolSnapshot::maximumVoices,
+              "Slice voice count and prepared FX pool capacity must agree.");
 
 SlicePlaybackEngine::SlicePlaybackEngine() noexcept
 {
@@ -41,6 +43,7 @@ void SlicePlaybackEngine::setCurrentSampleId(std::uint64_t sampleId) noexcept
 {
     requestedSampleId.store(sampleId, std::memory_order_release);
     requestedRevision.store(0, std::memory_order_release);
+    requestedFxRevision.store(0, std::memory_order_release);
 }
 
 bool SlicePlaybackEngine::publishSnapshot(
@@ -55,12 +58,16 @@ bool SlicePlaybackEngine::publishSnapshot(
     {
         const auto latestId = requestedSampleId.load(std::memory_order_acquire);
         const auto latestRevision = requestedRevision.load(std::memory_order_acquire);
+        const auto latestFxRevision = requestedFxRevision.load(std::memory_order_acquire);
         if ((latestId != 0 && snapshot->sampleId() != latestId)
-            || (snapshot->sampleId() == latestId && snapshot->revision() < latestRevision))
+            || (snapshot->sampleId() == latestId && snapshot->revision() < latestRevision)
+            || (snapshot->sampleId() == latestId && snapshot->revision() == latestRevision
+                && snapshot->sliceFxRevision() < latestFxRevision))
             return false;
 
         requestedSampleId.store(snapshot->sampleId(), std::memory_order_release);
         requestedRevision.store(snapshot->revision(), std::memory_order_release);
+        requestedFxRevision.store(snapshot->sliceFxRevision(), std::memory_order_release);
         if (pendingSnapshot.compare_exchange_weak(expected, raw,
                 std::memory_order_acq_rel, std::memory_order_acquire))
         {
@@ -182,7 +189,9 @@ void SlicePlaybackEngine::installPendingSnapshot() noexcept
         return;
     const auto wantedId = requestedSampleId.load(std::memory_order_acquire);
     const auto wantedRevision = requestedRevision.load(std::memory_order_acquire);
-    if (pendingInstall->sampleId() != wantedId || pendingInstall->revision() != wantedRevision)
+    const auto wantedFxRevision = requestedFxRevision.load(std::memory_order_acquire);
+    if (pendingInstall->sampleId() != wantedId || pendingInstall->revision() != wantedRevision
+        || pendingInstall->sliceFxRevision() != wantedFxRevision)
     {
         if (retire(pendingInstall))
             pendingInstall = nullptr;
@@ -276,7 +285,7 @@ void SlicePlaybackEngine::startNote(int note, int velocity) noexcept
         // Reuse the slot immediately: the old voice has no owning reference, and
         // its snapshot remains protected by the engine's active/held owners.
         (void) voices[slot].start(activeSnapshot, regionIndex, note, velocity,
-                                  outputRate, audioFrame);
+                                  outputRate, audioFrame, slot);
     }
 }
 

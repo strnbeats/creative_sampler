@@ -90,6 +90,13 @@ export const nativeBridge = {
     const ack = await invoke<CommandAck<{ accepted: boolean }>>('importSampleV2', { protocolVersion, requestId: id });
     await unwrap('importSampleV2', id, ack);
   },
+  async setWorkspaceMode(mode: 'basic' | 'advanced'): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('setUiV2WorkspaceMode', {
+      protocolVersion, requestId: id, mode,
+    });
+    return unwrap('setUiV2WorkspaceMode', id, ack);
+  },
   async getTransport(): Promise<TransportDto> {
     const id = requestId();
     const ack = await invoke<CommandAck<TransportDto>>('getUiV2Transport', { protocolVersion, requestId: id });
@@ -121,6 +128,20 @@ export const nativeBridge = {
       protocolVersion, requestId: id, presetId,
     });
     return unwrap('applyUiV2FxPreset', id, ack);
+  },
+  async setFactoryPreset(presetId: string): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('setUiV2FactoryPreset', {
+      protocolVersion, requestId: id, presetId,
+    });
+    return unwrap('setUiV2FactoryPreset', id, ack);
+  },
+  async setFactoryMacro(slot: number, value: number): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('setUiV2FactoryMacro', {
+      protocolVersion, requestId: id, slot, value,
+    });
+    return unwrap('setUiV2FactoryMacro', id, ack);
   },
   async editSlices(command: Omit<SliceEditRequest, 'protocolVersion' | 'requestId'>): Promise<NativeSnapshot> {
     const id = requestId();

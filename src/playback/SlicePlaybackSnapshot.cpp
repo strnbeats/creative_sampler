@@ -4,17 +4,24 @@
 #include <new>
 
 SlicePlaybackSnapshot::SlicePlaybackSnapshot(
-    SampleHandle sample, std::uint64_t sampleId, std::uint64_t revision,
+    SampleHandle sample, std::uint64_t sampleId, std::uint64_t revision, std::uint64_t fxRevision,
     std::vector<SlicePlaybackRegion> regions,
-    std::array<std::vector<std::size_t>, midiNoteCount> noteMap)
+    std::array<std::vector<std::size_t>, midiNoteCount> noteMap,
+    std::unique_ptr<fx::dsp::FxVoicePoolSnapshot> fxRuntime)
     : sourceSample(std::move(sample)), sourceSampleId(sampleId), sourceRevision(revision),
-      sliceRegions(std::move(regions)), noteRegions(std::move(noteMap))
+      sourceFxRevision(fxRevision),
+      sliceRegions(std::move(regions)), noteRegions(std::move(noteMap)),
+      sliceFxRuntime(std::move(fxRuntime))
 {
 }
 
 std::unique_ptr<const SlicePlaybackSnapshot> SlicePlaybackSnapshot::create(
-    SampleHandle sample, std::uint64_t expectedSampleId, const SliceEngine& sliceEngine)
+    SampleHandle sample, std::uint64_t expectedSampleId, const SliceEngine& sliceEngine,
+    const fx::ChainState* sliceFx, double outputSampleRate, std::string* error,
+    std::uint64_t sliceFxRevision)
 {
+    if (error != nullptr)
+        error->clear();
     if (sample == nullptr || !sliceEngine.isValid() || expectedSampleId == 0
         || sliceEngine.sampleId() != expectedSampleId
         || sample->metadata().sampleCount != sliceEngine.sampleCount()
@@ -25,6 +32,19 @@ std::unique_ptr<const SlicePlaybackSnapshot> SlicePlaybackSnapshot::create(
 
     try
     {
+        std::unique_ptr<fx::dsp::FxVoicePoolSnapshot> fxRuntime;
+        if (sliceFx != nullptr && !sliceFx->nodes.empty())
+        {
+            std::string localError;
+            fxRuntime = fx::dsp::FxVoicePoolSnapshot::prepareSnapshot(*sliceFx,
+                outputSampleRate, 2, localError, sliceFxRevision);
+            if (fxRuntime == nullptr)
+            {
+                if (error != nullptr)
+                    *error = std::move(localError);
+                return nullptr;
+            }
+        }
         std::vector<SlicePlaybackRegion> regions;
         regions.reserve(sliceEngine.slices().size());
         std::array<std::vector<std::size_t>, midiNoteCount> noteMap;
@@ -39,14 +59,32 @@ std::unique_ptr<const SlicePlaybackSnapshot> SlicePlaybackSnapshot::create(
         }
 
         auto snapshot = std::unique_ptr<const SlicePlaybackSnapshot>(new SlicePlaybackSnapshot(
-            std::move(sample), sliceEngine.sampleId(), sliceEngine.revision(),
-            std::move(regions), std::move(noteMap)));
+            std::move(sample), sliceEngine.sampleId(), sliceEngine.revision(), sliceFxRevision,
+            std::move(regions), std::move(noteMap), std::move(fxRuntime)));
         return snapshot->isValid() ? std::move(snapshot) : nullptr;
     }
     catch (const std::bad_alloc&)
     {
         return nullptr;
     }
+}
+
+void SlicePlaybackSnapshot::processVoiceFx(std::size_t voiceSlot, float& left,
+                                           float& right) const noexcept
+{
+    if (sliceFxRuntime != nullptr)
+        sliceFxRuntime->processVoice(voiceSlot, left, right);
+}
+
+void SlicePlaybackSnapshot::resetVoiceFx(std::size_t voiceSlot) const noexcept
+{
+    if (sliceFxRuntime != nullptr)
+        sliceFxRuntime->resetVoice(voiceSlot);
+}
+
+int SlicePlaybackSnapshot::sliceFxLatencySamples() const noexcept
+{
+    return sliceFxRuntime != nullptr ? sliceFxRuntime->latencySamples() : 0;
 }
 
 const std::vector<std::size_t>& SlicePlaybackSnapshot::regionsForNote(int midiNote) const noexcept
@@ -63,6 +101,9 @@ bool SlicePlaybackSnapshot::isValid() const noexcept
         || !std::isfinite(sourceSample->metadata().sampleRate)
         || sourceSample->metadata().sampleRate <= 0.0
         || sourceSample->audio().getNumChannels() < 1 || sourceSample->audio().getNumChannels() > 2)
+        return false;
+    if (sliceFxRuntime != nullptr && (sliceFxRuntime->latencySamples() != 0
+        || sliceFxRuntime->revision() != sourceFxRevision))
         return false;
 
     const auto sampleCount = static_cast<std::int64_t>(sourceSample->audio().getNumSamples());

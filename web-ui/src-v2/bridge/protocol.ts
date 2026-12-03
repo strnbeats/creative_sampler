@@ -93,14 +93,33 @@ export type NativeSnapshot = {
   type: 'snapshot';
   sequence: Revision;
   app: { status: 'ready' | 'loading' | 'error'; message: string | null;
+    workspaceMode: 'basic' | 'advanced';
     autoSlicing: { status: 'idle' | 'analysing' | 'slicing' | 'ready' | 'fallback' | 'failed' | 'preserved'; message: string; sliceCount: number } };
-  fx: { presetName: string; tone: number; drive: number; echo: number; blend: number };
+  fx: { presetName: string; tone: number; drive: number; echo: number; blend: number; factory: FactoryFxDto };
   sample: SampleMetadataDto | null;
   sliceRevision: Revision | null;
   slices: SliceDto[];
   analysis: AnalysisDto | null;
   sampleTransport: { status: 'stopped' | 'playing'; positionSamples: number } | null;
   activeVoices: null;
+};
+
+export type FactoryMacroDto = {
+  label: string;
+  hint: string;
+  material: string;
+  initialValue: number;
+  value: number;
+  targets: string[];
+};
+
+export type FactoryFxDto = {
+  presetId: string;
+  presetName: string;
+  revision: Revision;
+  pending: boolean;
+  error: string;
+  macros: FactoryMacroDto[];
 };
 
 export type WaveformDto = {

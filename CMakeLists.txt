@@ -87,6 +87,12 @@ target_sources(CreativeSampler PRIVATE
     src/dsp/BandlimitedResampler.cpp
     src/dsp/ADSREnvelope.cpp
     src/dsp/BasicFxProcessor.cpp
+    src/dsp/FxEngineSchema.cpp
+    src/dsp/FxFactoryPresets.cpp
+    src/dsp/FxModules.cpp
+    src/dsp/FxChainRuntime.cpp
+    src/dsp/FxVoicePool.cpp
+    src/dsp/StatefulFxModules.cpp
     src/sample/SampleStorage.cpp
     src/slice/SliceEngine.cpp
     src/import/AudioImportService.cpp
@@ -150,6 +156,7 @@ if (BUILD_TESTING)
         tests/KeyAnalyzerTests.cpp
         tests/TransientAnalyzerTests.cpp
         tests/SliceEngineTests.cpp
+        tests/WorkspaceSliceStateTests.cpp
         tests/UiV2SliceParameterCommandTests.cpp
         tests/UiV2SliceEditCommandTests.cpp
         tests/UiV2TransportCommandTests.cpp
@@ -157,6 +164,11 @@ if (BUILD_TESTING)
         tests/ADSREnvelopeTests.cpp
         tests/SampleEngineTests.cpp
         tests/BasicFxProcessorTests.cpp
+        tests/FxEngineSchemaTests.cpp
+        tests/FxFactoryPresetTests.cpp
+        tests/FxModuleTests.cpp
+        tests/FxChainRuntimeTests.cpp
+        tests/FxVoicePoolTests.cpp
         src/analysis/AnalysisCoordinator.cpp
         src/analysis/AnalysisTypes.cpp
         src/analysis/BPMAnalyzer.cpp
@@ -168,6 +180,12 @@ if (BUILD_TESTING)
         src/dsp/BandlimitedResampler.cpp
         src/dsp/ADSREnvelope.cpp
         src/dsp/BasicFxProcessor.cpp
+        src/dsp/FxEngineSchema.cpp
+        src/dsp/FxFactoryPresets.cpp
+        src/dsp/FxModules.cpp
+        src/dsp/FxChainRuntime.cpp
+        src/dsp/FxVoicePool.cpp
+        src/dsp/StatefulFxModules.cpp
         src/sample/SampleStorage.cpp
         src/slice/SliceEngine.cpp
         src/import/AudioImportService.cpp
@@ -184,6 +202,7 @@ if (BUILD_TESTING)
         juce::juce_audio_formats
         juce::juce_audio_basics
         juce::juce_dsp
+        juce::juce_data_structures
         juce::juce_core
         juce::juce_events
         juce::juce_recommended_config_flags
@@ -193,6 +212,11 @@ if (BUILD_TESTING)
     add_test(NAME AutoSlicePlannerTests COMMAND CreativeSamplerTests --auto-slicing-test)
     add_test(NAME BeatGridEstimatorTests COMMAND CreativeSamplerTests --beat-grid-test)
     add_test(NAME HybridSlicePlannerTests COMMAND CreativeSamplerTests --hybrid-slicing-test)
+    add_test(NAME FxEngineSchemaTests COMMAND CreativeSamplerTests --fx-engine-schema-test)
+    add_test(NAME FxFactoryPresetTests COMMAND CreativeSamplerTests --fx-factory-preset-test)
+    add_test(NAME FxModuleTests COMMAND CreativeSamplerTests --fx-module-test)
+    add_test(NAME FxChainRuntimeTests COMMAND CreativeSamplerTests --fx-chain-runtime-test)
+    add_test(NAME FxVoicePoolTests COMMAND CreativeSamplerTests --fx-voice-pool-test)
 endif()
 
 juce_add_console_app(AutoSlicingValidationRunner PRODUCT_NAME "Auto Slicing Validation Runner")

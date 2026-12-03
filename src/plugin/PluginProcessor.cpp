@@ -1,10 +1,24 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "../auto_slicing/NativeConservative.h"
+#include "../dsp/FxEngineSchema.h"
+#include "../dsp/FxChainRuntime.h"
+#include "../dsp/FxFactoryPresets.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <new>
+
+namespace
+{
+int factoryChoiceForPreset(const std::string& id)
+{
+    if (id == "legacy-basic-v0") return 0;
+    for (std::size_t i = 0; i < fx::factoryPresets().size(); ++i)
+        if (id == fx::factoryPresets()[i].id) return static_cast<int>(i + 1);
+    return -1;
+}
+}
 
 CreativeSamplerAudioProcessor::CreativeSamplerAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -18,6 +32,10 @@ CreativeSamplerAudioProcessor::CreativeSamplerAudioProcessor()
     basicFxParameterValues = { parameters.getRawParameterValue("fx_tone"),
         parameters.getRawParameterValue("fx_drive"), parameters.getRawParameterValue("fx_echo"),
         parameters.getRawParameterValue("fx_blend") };
+    for (std::size_t i = 0; i < fxMacroParameterValues.size(); ++i)
+        fxMacroParameterValues[i] = parameters.getRawParameterValue("fx_macro_" + juce::String(static_cast<int>(i + 1)));
+    fxPresetParameter = parameters.getRawParameterValue("fx_preset");
+    activeFactoryChain = fx::migrateLegacyBasicFx(1.0, 0.0, 0.0, 0.0);
     startTimerHz(30);
 }
 
@@ -30,18 +48,147 @@ CreativeSamplerAudioProcessor::~CreativeSamplerAudioProcessor()
     cancelAutoSlice();
     if (autoSliceWorker.valid())
         autoSliceWorker.wait();
+    if (factoryFxWorker.valid())
+        factoryFxWorker.wait();
     importService.shutdown();
     analysisCoordinator.shutdown();
     playbackEngine.reclaimRetired();
     slicePlaybackEngine.reclaimRetired();
+    fxChainRuntime.reclaimRetired();
     currentSample.reset();
 }
 
-void CreativeSamplerAudioProcessor::prepareToPlay(double sampleRate, int)
+void CreativeSamplerAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
     playbackEngine.prepare(sampleRate);
     slicePlaybackEngine.prepare(sampleRate);
     basicFxProcessor.prepare(sampleRate, getTotalNumOutputChannels());
+    fxRuntimePrepared = fxChainRuntime.prepare(sampleRate, getTotalNumOutputChannels(),
+                                                std::max(1, samplesPerBlock));
+    fxPreparedSampleRate = sampleRate;
+    fxPreparedChannels = getTotalNumOutputChannels();
+    fxPreparedMaximumBlock = std::max(1, samplesPerBlock);
+    if (fxRuntimePrepared)
+    {
+        std::string error;
+        const auto* definition = fx::findFactoryPreset(activeFactoryPresetId);
+        auto initial = fx::dsp::FxChainRuntime::prepareSnapshot(activeFactoryChain, sampleRate,
+            getTotalNumOutputChannels(), std::max(1, samplesPerBlock), 1, error, definition);
+        fxRuntimePrepared = initial != nullptr && fxChainRuntime.publish(std::move(initial));
+        activeFactoryRevision = fxRuntimePrepared ? 1 : 0;
+        const auto requestedChoice = fxPresetParameter != nullptr
+            ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+        if (fxRuntimePrepared && requestedChoice != lastAppliedFactoryChoice)
+            (void) activateFactoryPreset(requestedChoice, error);
+        publishedFxLatency = -1;
+    }
+    const auto& activeSlices = workspaceSlices.active();
+    if (currentSample != nullptr && activeSlices.sampleId() != 0
+        && activeSlices.sampleId() == currentSampleIdentity
+        && activeSlices.sampleCount() == currentSample->audio().getNumSamples())
+    {
+        auto snapshot = SlicePlaybackSnapshot::create(currentSample, activeSlices.sampleId(),
+            activeSlices, activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig,
+            sampleRate, nullptr, activeSliceFxRevision);
+        if (snapshot != nullptr && slicePlaybackEngine.publishSnapshot(std::move(snapshot)))
+        {
+            publishedSliceRevision = activeSlices.revision();
+            publishedWorkspaceMode = workspaceSlices.mode();
+        }
+    }
+}
+
+bool CreativeSamplerAudioProcessor::prepareAndPublishFxChain(const fx::ChainState& state,
+    std::uint64_t revision, std::string& error)
+{
+    std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+    error.clear();
+    if (!fxRuntimePrepared || fxPreparedSampleRate <= 0.0 || fxPreparedChannels <= 0
+        || fxPreparedMaximumBlock <= 0)
+    {
+        error = "The FX runtime is not prepared by the host yet.";
+        return false;
+    }
+    auto snapshot = fx::dsp::FxChainRuntime::prepareSnapshot(state, fxPreparedSampleRate,
+        fxPreparedChannels, fxPreparedMaximumBlock, revision, error);
+    if (snapshot == nullptr)
+        return false;
+    if (!fxChainRuntime.publish(std::move(snapshot)))
+    {
+        error = "The FX chain revision is stale or the runtime is not prepared.";
+        return false;
+    }
+    return true;
+}
+
+bool CreativeSamplerAudioProcessor::prepareAndPublishSliceFxChain(
+    const fx::ChainState& state, std::string& error)
+{
+    error.clear();
+    if (!juce::MessageManager::existsAndIsCurrentThread())
+    {
+        error = "Slice FX snapshots must be prepared from the control thread.";
+        return false;
+    }
+    if (!fxRuntimePrepared || currentSample == nullptr || fxPreparedSampleRate <= 0.0)
+    {
+        error = "A current sample and prepared playback rate are required.";
+        return false;
+    }
+    const auto validation = state.nodes.empty() ? fx::Validation {} : fx::validate(state, true);
+    if (!validation.valid())
+    {
+        error = validation.issues.front().detail;
+        return false;
+    }
+    for (const auto& node : state.nodes)
+        if (node.scope != fx::Scope::slice)
+        {
+            error = "Only slice-scoped nodes can be published to the voice pool.";
+            return false;
+        }
+
+    auto& activeSlices = workspaceSlices.active();
+    if (activeSlices.sampleId() == 0 || activeSlices.sampleId() != currentSampleIdentity
+        || activeSlices.sampleCount() != currentSample->audio().getNumSamples())
+    {
+        error = "The active Slice Plan does not belong to the current sample.";
+        return false;
+    }
+    try
+    {
+        auto stagedConfig = state;
+        if (activeSliceFxRevision == std::numeric_limits<std::uint64_t>::max())
+        {
+            error = "Slice FX revision counter is exhausted.";
+            return false;
+        }
+        const auto nextFxRevision = activeSliceFxRevision + 1;
+        auto snapshot = SlicePlaybackSnapshot::create(currentSample, activeSlices.sampleId(),
+            activeSlices, stagedConfig.nodes.empty() ? nullptr : &stagedConfig,
+            fxPreparedSampleRate, &error, nextFxRevision);
+        if (snapshot == nullptr)
+        {
+            if (error.empty()) error = "Could not prepare the slice FX playback snapshot.";
+            return false;
+        }
+        if (!slicePlaybackEngine.publishSnapshot(std::move(snapshot)))
+        {
+            error = "The slice FX playback snapshot is stale or could not be published.";
+            return false;
+        }
+        activeSliceFxConfig = std::move(stagedConfig);
+        activeSliceFxRevision = nextFxRevision;
+        publishedSliceRevision = activeSlices.revision();
+        publishedWorkspaceMode = workspaceSlices.mode();
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        error = "Not enough memory to prepare the slice FX snapshot.";
+        return false;
+    }
 }
 
 void CreativeSamplerAudioProcessor::releaseResources()
@@ -66,7 +213,16 @@ void CreativeSamplerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffe
     playbackEngine.process(buffer);
     slicePlaybackEngine.process(buffer, midiMessages,
                                 baseWasPlaying || playbackEngine.isPlaying());
-    basicFxProcessor.process(buffer, basicFxParameters());
+    if (fxRuntimePrepared)
+    {
+        fx::MacroValues macros {};
+        for (std::size_t i = 0; i < macros.size(); ++i)
+            macros[i] = fxMacroParameterValues[i] != nullptr
+                ? fxMacroParameterValues[i]->load(std::memory_order_relaxed) : 0.0;
+        fxChainRuntime.process(buffer, basicFxParameters(), macros);
+    }
+    else
+        basicFxProcessor.process(buffer, basicFxParameters());
     midiMessages.clear();
 }
 
@@ -77,15 +233,96 @@ juce::AudioProcessorEditor* CreativeSamplerAudioProcessor::createEditor()
 
 void CreativeSamplerAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData)
 {
-    if (const auto state = parameters.copyState(); auto xml = state.createXml())
+    auto state = parameters.copyState();
+    std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+    if (auto existing = state.getChildWithName("FX_ENGINE_STATE"); existing.isValid())
+        state.removeChild(existing, nullptr);
+    if (auto existing = state.getChildWithName("FX_FACTORY_STATE"); existing.isValid())
+        state.removeChild(existing, nullptr);
+    fx::ChainState chainState;
+    if (fx::readLegacyBasicFx(state, chainState))
+        state.addChild(fx::toValueTree(chainState), -1, nullptr);
+    state.addChild(fx::toFactoryPresetValueTree(activeFactoryPresetId, activeFactoryChain), -1, nullptr);
+    if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+        if (auto presetValue = state.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
+            presetValue.setProperty("value", presetParameter->convertTo0to1(
+                static_cast<float>(lastAppliedFactoryChoice)), nullptr);
+    if (auto xml = state.createXml())
+    {
+        xml->setAttribute("workspaceMode", workspaceSlices.mode() == WorkspaceMode::advanced
+            ? "advanced" : "basic");
         copyXmlToBinary(*xml, destinationData);
+    }
 }
 
 void CreativeSamplerAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        {
+            auto restoredState = juce::ValueTree::fromXml(*xml);
+            fx::ChainState chainState;
+            fx::Validation validation;
+            const auto schemaState = restoredState.getChildWithName("FX_ENGINE_STATE");
+            if (schemaState.isValid())
+            {
+                if (!fx::fromValueTree(schemaState, chainState, validation)
+                    || !fx::validate(chainState, true).valid())
+                    return;
+                fx::ChainState legacyMirror;
+                if (!fx::readLegacyBasicFx(restoredState, legacyMirror)
+                    || !fx::toValueTree(legacyMirror).isEquivalentTo(schemaState))
+                    return;
+            }
+            else
+            {
+                if (!fx::readLegacyBasicFx(restoredState, chainState))
+                    return;
+                restoredState.addChild(fx::toValueTree(chainState), -1, nullptr);
+            }
+            auto restoredFactoryId = std::string("legacy-basic-v0");
+            auto restoredFactoryChain = chainState;
+            const auto factoryState = restoredState.getChildWithName("FX_FACTORY_STATE");
+            if (factoryState.isValid())
+            {
+                std::string factoryStateError;
+                if (!fx::fromFactoryPresetValueTree(factoryState, restoredFactoryId,
+                        restoredFactoryChain, factoryStateError)) return;
+            }
+            const auto restoredChoice = factoryChoiceForPreset(restoredFactoryId);
+            if (restoredChoice < 0) return;
+            if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+                if (auto presetValue = restoredState.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
+                    presetValue.setProperty("value", presetParameter->convertTo0to1(
+                        static_cast<float>(restoredChoice)), nullptr);
+            const auto restoredMode = xml->getStringAttribute("workspaceMode", "basic");
+            workspaceSlices.setMode(restoredMode == "advanced"
+                ? WorkspaceMode::advanced : WorkspaceMode::basic);
+            publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+            parameters.replaceState(restoredState);
+            {
+                std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+                if (fxRuntimePrepared)
+                {
+                    std::string restoreError;
+                    queueFactoryChain(std::move(restoredFactoryChain), std::move(restoredFactoryId), restoredChoice,
+                                      false, restoreError);
+                    if (!restoreError.empty())
+                    {
+                        factoryPresetError = std::move(restoreError);
+                        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+                            parameter->setValueNotifyingHost(parameter->convertTo0to1(
+                                static_cast<float>(lastAppliedFactoryChoice)));
+                    }
+                }
+                else
+                {
+                    activeFactoryPresetId = std::move(restoredFactoryId);
+                    activeFactoryChain = std::move(restoredFactoryChain);
+                    lastAppliedFactoryChoice = restoredChoice;
+                }
+            }
+        }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -103,6 +340,15 @@ CreativeSamplerAudioProcessor::createParameterLayout()
         "FX Echo", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "fx_blend", 1 },
         "FX Blend", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f));
+    juce::StringArray presetNames { "Legacy Basic" };
+    for (const auto& preset : fx::factoryPresets())
+        presetNames.add(preset.name);
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { "fx_preset", 1 },
+        "FX Preset", presetNames, 0));
+    for (int i = 1; i <= 6; ++i)
+        layout.add(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID { "fx_macro_" + juce::String(i), 1 }, "FX Macro " + juce::String(i),
+            juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f));
     return layout;
 }
 
@@ -120,6 +366,34 @@ void CreativeSamplerAudioProcessor::importFile(const juce::File& file)
 float CreativeSamplerAudioProcessor::volumeValue() const noexcept
 {
     return volumeParameter != nullptr ? volumeParameter->load(std::memory_order_relaxed) : 0.8f;
+}
+
+bool CreativeSamplerAudioProcessor::setWorkspaceMode(WorkspaceMode mode) noexcept
+{
+    if (!juce::MessageManager::existsAndIsCurrentThread())
+        return false;
+    const auto& targetSlices = mode == WorkspaceMode::basic
+        ? workspaceSlices.basic() : workspaceSlices.advanced();
+    if (currentSample != nullptr && targetSlices.sampleId() != 0
+        && targetSlices.sampleId() != currentSampleIdentity)
+        return false;
+    if (currentSample != nullptr && targetSlices.sampleId() != 0
+        && targetSlices.sampleId() == currentSampleIdentity)
+    {
+        auto snapshot = SlicePlaybackSnapshot::create(currentSample, targetSlices.sampleId(), targetSlices,
+            activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig, fxPreparedSampleRate,
+            nullptr, activeSliceFxRevision);
+        if (!slicePlaybackEngine.publishSnapshot(std::move(snapshot)))
+            return false;
+        publishedSliceRevision = targetSlices.revision();
+    }
+    else
+    {
+        publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+    }
+    workspaceSlices.setMode(mode);
+    publishedWorkspaceMode = mode;
+    return true;
 }
 
 BasicFxParameters CreativeSamplerAudioProcessor::basicFxParameters() const noexcept
@@ -171,6 +445,228 @@ juce::String CreativeSamplerAudioProcessor::basicFxPresetName() const
     return "Custom";
 }
 
+bool CreativeSamplerAudioProcessor::setFactoryPreset(const juce::String& presetId) noexcept
+{
+    const auto choice = factoryChoiceForPreset(presetId.toStdString());
+    if (choice < 0) return false;
+    auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset"));
+    if (parameter == nullptr) return false;
+    parameter->beginChangeGesture();
+    parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(choice)));
+    parameter->endChangeGesture();
+    return true;
+}
+
+bool CreativeSamplerAudioProcessor::setFactoryMacroParameter(int slot, float normalizedValue) noexcept
+{
+    if (slot < 0 || slot >= 6 || !std::isfinite(normalizedValue)
+        || normalizedValue < 0.0f || normalizedValue > 1.0f)
+        return false;
+    auto* parameter = parameters.getParameter("fx_macro_" + juce::String(slot + 1));
+    if (parameter == nullptr)
+        return false;
+    parameter->beginChangeGesture();
+    parameter->setValueNotifyingHost(normalizedValue);
+    parameter->endChangeGesture();
+    return true;
+}
+
+FxMacroDisplaySnapshot CreativeSamplerAudioProcessor::factoryMacroDisplaySnapshot() const
+{
+    std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+    FxMacroDisplaySnapshot result;
+    result.presetId = activeFactoryPresetId;
+    result.revision = activeFactoryRevision;
+    const auto requestedChoice = fxPresetParameter != nullptr
+        ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+    result.pending = pendingFactoryChoice >= 0 || requestedChoice != lastAppliedFactoryChoice;
+    result.error = factoryPresetError;
+    if (const auto* preset = fx::findFactoryPreset(activeFactoryPresetId))
+    {
+        result.presetName = preset->name;
+        for (std::size_t i = 0; i < preset->macros.size(); ++i)
+        {
+            auto& target = result.macros[i];
+            const auto& source = preset->macros[i];
+            target.label = source.label;
+            target.hint = source.hint;
+            target.material = source.material;
+            target.initialValue = source.initialValue;
+            for (std::size_t targetIndex = 0;
+                 targetIndex < std::min<std::size_t>(source.targets.size(), target.targets.size());
+                 ++targetIndex)
+            {
+                const auto& mapping = source.targets[targetIndex];
+                target.targets[targetIndex] = mapping.effectType + " · " + mapping.parameterId;
+            }
+            if (const auto* parameter = parameters.getRawParameterValue(
+                    "fx_macro_" + juce::String(static_cast<int>(i + 1))))
+                target.value = std::clamp(static_cast<double>(parameter->load(std::memory_order_relaxed)), 0.0, 1.0);
+        }
+    }
+    else
+        result.presetName = "Legacy Basic";
+    return result;
+}
+
+bool CreativeSamplerAudioProcessor::activateFactoryPreset(int choiceIndex, std::string& error)
+{
+    error.clear();
+    if (!fxRuntimePrepared)
+    {
+        error = "The FX runtime is not prepared by the host yet.";
+        return false;
+    }
+    if (choiceIndex < 0 || choiceIndex > static_cast<int>(fx::factoryPresets().size()))
+    {
+        error = "The selected FX factory preset index is invalid.";
+        return false;
+    }
+    fx::ChainState chain;
+    bool resetMacroValues = false;
+    std::string presetId = "legacy-basic-v0";
+    if (choiceIndex == 0)
+        chain = fx::migrateLegacyBasicFx(basicFxParameters().tone, basicFxParameters().drive,
+                                         basicFxParameters().echo, basicFxParameters().blend);
+    else
+    {
+        const auto* definition = &fx::factoryPresets()[static_cast<std::size_t>(choiceIndex - 1)];
+        presetId = definition->id;
+        chain = definition->chain;
+        resetMacroValues = true;
+    }
+    queueFactoryChain(std::move(chain), std::move(presetId), choiceIndex,
+                      resetMacroValues, error);
+    return error.empty();
+}
+
+void CreativeSamplerAudioProcessor::queueFactoryChain(fx::ChainState chain,
+    std::string presetId, int choiceIndex, bool resetMacroValues, std::string& error)
+{
+    error.clear();
+    if (!fxRuntimePrepared)
+    {
+        error = "The FX runtime is not prepared by the host yet.";
+        return;
+    }
+    if (factoryFxWorker.valid())
+    {
+        factoryFxWorker.wait();
+        (void) factoryFxWorker.get();
+    }
+    const auto* definition = fx::findFactoryPreset(presetId);
+    if (presetId != "legacy-basic-v0" && definition == nullptr)
+    {
+        error = "Unknown factory preset ID.";
+        return;
+    }
+    const auto latest = std::max(activeFactoryRevision, fxChainRuntime.latestPublishedRevision());
+    if (latest == std::numeric_limits<std::uint64_t>::max())
+    {
+        error = "FX factory revision counter is exhausted.";
+        return;
+    }
+    const auto revision = latest + 1;
+    const auto sampleRate = fxPreparedSampleRate;
+    const auto channels = fxPreparedChannels;
+    const auto maximumBlock = fxPreparedMaximumBlock;
+    pendingFactoryChoice = choiceIndex;
+    try
+    {
+        factoryFxWorker = std::async(std::launch::async,
+            [preparedChain = std::move(chain), preparedPresetId = std::move(presetId), choiceIndex,
+             revision, sampleRate, channels, maximumBlock, resetMacroValues, definition]() mutable
+            {
+                FactoryFxCompletion completion;
+                completion.choiceIndex = choiceIndex;
+                completion.revision = revision;
+                completion.resetMacroValues = resetMacroValues;
+                completion.chain = std::move(preparedChain);
+                completion.presetId = std::move(preparedPresetId);
+                completion.snapshot = fx::dsp::FxChainRuntime::prepareSnapshot(
+                    completion.chain, sampleRate, channels, maximumBlock, revision,
+                    completion.error, definition);
+                return completion;
+            });
+    }
+    catch (const std::exception& exception)
+    {
+        pendingFactoryChoice = -1;
+        error = exception.what();
+    }
+}
+
+void CreativeSamplerAudioProcessor::pollFactoryPreset()
+{
+    if (!fxRuntimePrepared) return;
+    if (factoryFxWorker.valid()
+        && factoryFxWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+        auto completion = factoryFxWorker.get();
+        pendingFactoryChoice = -1;
+        const auto requested = fxPresetParameter != nullptr
+            ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+        if (completion.choiceIndex == requested && completion.snapshot != nullptr)
+        {
+            std::array<float, 6> previousMacroValues {};
+            if (completion.resetMacroValues)
+                if (const auto* definition = fx::findFactoryPreset(completion.presetId))
+                    for (std::size_t slot = 0; slot < definition->macros.size(); ++slot)
+                        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter(
+                                "fx_macro_" + juce::String(static_cast<int>(slot + 1)))))
+                        {
+                            previousMacroValues[slot] = fxMacroParameterValues[slot] != nullptr
+                                ? fxMacroParameterValues[slot]->load(std::memory_order_relaxed) : 0.0f;
+                            parameter->setValueNotifyingHost(parameter->convertTo0to1(
+                                static_cast<float>(definition->macros[slot].initialValue)));
+                        }
+            if (fxChainRuntime.publish(std::move(completion.snapshot)))
+            {
+                activeFactoryChain = std::move(completion.chain);
+                activeFactoryPresetId = std::move(completion.presetId);
+                activeFactoryRevision = completion.revision;
+                lastAppliedFactoryChoice = completion.choiceIndex;
+                factoryPresetError.clear();
+            }
+            else
+            {
+                factoryPresetError = "Prepared factory snapshot could not be published.";
+                if (completion.resetMacroValues)
+                    for (std::size_t slot = 0; slot < previousMacroValues.size(); ++slot)
+                        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter(
+                                "fx_macro_" + juce::String(static_cast<int>(slot + 1)))))
+                            parameter->setValueNotifyingHost(parameter->convertTo0to1(previousMacroValues[slot]));
+                if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+                    parameter->setValueNotifyingHost(parameter->convertTo0to1(
+                        static_cast<float>(lastAppliedFactoryChoice)));
+            }
+        }
+        else if (completion.choiceIndex == requested)
+        {
+            factoryPresetError = completion.error.empty()
+                ? "Factory snapshot preparation failed." : std::move(completion.error);
+            if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+                parameter->setValueNotifyingHost(parameter->convertTo0to1(
+                    static_cast<float>(lastAppliedFactoryChoice)));
+        }
+    }
+    const auto requestedChoice = fxPresetParameter != nullptr
+        ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+    if (factoryFxWorker.valid() || requestedChoice == lastAppliedFactoryChoice
+        || requestedChoice == pendingFactoryChoice)
+        return;
+    std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+    std::string error;
+    if (!activateFactoryPreset(requestedChoice, error))
+    {
+        factoryPresetError = std::move(error);
+        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(
+                static_cast<float>(lastAppliedFactoryChoice)));
+    }
+}
+
 void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
 {
     if (!result.succeeded())
@@ -210,10 +706,18 @@ void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
     currentSample = sample;
     ++autoSliceSourceRevision;
     const auto sampleId = AnalysisCoordinator::createSampleId();
+    currentSampleIdentity = sampleId;
     autoSliceRequestedGeneration = 0;
     currentAutoSliceStatus = AutoSliceStatus::waitingForAnalysis;
     currentAutoSliceMessage = "Waiting for sample analysis before slicing.";
-    (void) sliceEngine.setSample(sampleId, sample->metadata().sampleCount);
+    if (!workspaceSlices.bindSample(sampleId, sample->metadata().sampleCount))
+    {
+        currentImportStatusKind = ImportStatus::failed;
+        currentImportStatus = "Could not initialize independent Basic and Advanced slice plans.";
+        currentAutoSliceStatus = AutoSliceStatus::failed;
+        currentAutoSliceMessage = currentImportStatus;
+        return;
+    }
     slicePlaybackEngine.setCurrentSampleId(sampleId);
     publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
     publishSliceSnapshotIfNeeded();
@@ -246,12 +750,23 @@ void CreativeSamplerAudioProcessor::timerCallback()
 {
     playbackEngine.reclaimRetired();
     slicePlaybackEngine.reclaimRetired();
+    fxChainRuntime.reclaimRetired();
+    if (fxRuntimePrepared)
+    {
+        pollFactoryPreset();
+        const auto runtimeLatency = fxChainRuntime.latencySamples();
+        if (runtimeLatency != publishedFxLatency)
+        {
+            setLatencySamples(runtimeLatency);
+            publishedFxLatency = runtimeLatency;
+        }
+    }
     pollAutoSlice();
     if (currentSample != nullptr && currentImportStatusKind == ImportStatus::ready
         && currentAutoSliceStatus == AutoSliceStatus::waitingForAnalysis)
     {
         const auto stamp = analysisCoordinator.latestStamp();
-        if (stamp.identity.sampleId == sliceEngine.sampleId())
+        if (stamp.identity.sampleId == workspaceSlices.basic().sampleId())
         {
             if (stamp.status == AnalysisStatus::completed
                 && autoSliceRequestedGeneration != stamp.identity.generation)
@@ -280,11 +795,16 @@ void CreativeSamplerAudioProcessor::timerCallback()
 
 void CreativeSamplerAudioProcessor::publishSliceSnapshotIfNeeded()
 {
-    if (currentSample == nullptr || sliceEngine.sampleId() == 0
-        || publishedSliceRevision == sliceEngine.revision())
+    const auto& activeSlices = workspaceSlices.active();
+    if (currentSample == nullptr || activeSlices.sampleId() == 0
+        || activeSlices.sampleId() != currentSampleIdentity
+        || (publishedWorkspaceMode == workspaceSlices.mode()
+            && publishedSliceRevision == activeSlices.revision()))
         return;
 
-    auto snapshot = SlicePlaybackSnapshot::create(currentSample, sliceEngine.sampleId(), sliceEngine);
+    auto snapshot = SlicePlaybackSnapshot::create(currentSample, activeSlices.sampleId(), activeSlices,
+        activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig, fxPreparedSampleRate,
+        nullptr, activeSliceFxRevision);
     if (snapshot == nullptr)
     {
         currentImportStatusKind = ImportStatus::failed;
@@ -301,7 +821,8 @@ void CreativeSamplerAudioProcessor::publishSliceSnapshotIfNeeded()
         currentAutoSliceMessage = currentImportStatus;
         return;
     }
-    publishedSliceRevision = sliceEngine.revision();
+    publishedSliceRevision = activeSlices.revision();
+    publishedWorkspaceMode = workspaceSlices.mode();
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
@@ -311,7 +832,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 
 auto_slicing::Source CreativeSamplerAudioProcessor::autoSliceSource(AnalysisIdentity identity) const noexcept
 {
-    if (!currentSample || identity.sampleId != sliceEngine.sampleId())
+    if (!currentSample || identity.sampleId != workspaceSlices.basic().sampleId())
         return {};
     const auto& metadata = currentSample->metadata();
     return { identity.sampleId, autoSliceSourceRevision, identity.generation,
@@ -336,13 +857,14 @@ bool CreativeSamplerAudioProcessor::requestConditionalAutoSlice()
         if (analysis.status != AnalysisStatus::completed)
             return false;
         const auto source = autoSliceSource(analysis.identity);
-        const auto ticket = autoSliceSession.begin(source, sliceEngine);
+        auto& basicSlices = workspaceSlices.basic();
+        const auto ticket = autoSliceSession.begin(source, basicSlices);
         if (!ticket)
             return false;
         if (autoSliceCancellation)
             autoSliceCancellation->cancel();
         auto_slicing::Config config;
-        config.engineMinimumFrames = sliceEngine.minimumSliceLength();
+        config.engineMinimumFrames = basicSlices.minimumSliceLength();
         queuedAutoSlice = AutoSliceJob { *ticket, currentSample, std::move(analysis), config };
         return true;
     }
@@ -362,7 +884,8 @@ void CreativeSamplerAudioProcessor::pollAutoSlice()
         {
             auto done = autoSliceWorker.get();
             const auto stamp = analysisCoordinator.latestStamp();
-            const auto completionIsForCurrentSample = done.ticket.source.sampleId == sliceEngine.sampleId()
+            auto& basicSlices = workspaceSlices.basic();
+            const auto completionIsForCurrentSample = done.ticket.source.sampleId == basicSlices.sampleId()
                 && done.ticket.source.sampleRevision == autoSliceSourceRevision;
             if (!completionIsForCurrentSample)
             {
@@ -372,7 +895,7 @@ void CreativeSamplerAudioProcessor::pollAutoSlice()
             }
             else if (stamp.status != AnalysisStatus::completed
                 || autoSliceSource(stamp.identity) != done.ticket.source
-                || sliceEngine.revision() != done.ticket.sliceRevision)
+                || basicSlices.revision() != done.ticket.sliceRevision)
             {
                 currentAutoSliceStatus = AutoSliceStatus::stale;
                 currentAutoSliceMessage = "The sample or slice edits changed before planning; current slices were preserved.";
@@ -384,15 +907,19 @@ void CreativeSamplerAudioProcessor::pollAutoSlice()
                     + juce::String(done.reason.empty() ? "unknown planner failure" : done.reason)
                     + ". Existing slices were preserved.";
             }
-            else if (!autoSliceSession.apply(done.ticket, autoSliceSource(stamp.identity), *done.plan,
-                                             currentSample, sliceEngine, slicePlaybackEngine))
+            else if (!autoSliceSession.applyToModel(done.ticket, autoSliceSource(stamp.identity), *done.plan,
+                currentSample, basicSlices,
+                workspaceSlices.mode() == WorkspaceMode::basic ? &slicePlaybackEngine : nullptr,
+                activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig,
+                fxPreparedSampleRate, activeSliceFxRevision))
             {
                 currentAutoSliceStatus = AutoSliceStatus::failed;
                 currentAutoSliceMessage = "The slice plan could not be applied safely; current slices were preserved.";
             }
             else
             {
-                publishedSliceRevision = sliceEngine.revision();
+                if (workspaceSlices.mode() == WorkspaceMode::basic)
+                    publishedSliceRevision = basicSlices.revision();
                 if (done.plan->sliceCount() > 1)
                 {
                     currentAutoSliceStatus = AutoSliceStatus::ready;
@@ -421,7 +948,7 @@ void CreativeSamplerAudioProcessor::pollAutoSlice()
     auto job = std::move(*queuedAutoSlice);
     queuedAutoSlice.reset();
     const auto stamp = analysisCoordinator.latestStamp();
-    if (sliceEngine.revision() != job.ticket.sliceRevision || stamp.status != AnalysisStatus::completed
+    if (workspaceSlices.basic().revision() != job.ticket.sliceRevision || stamp.status != AnalysisStatus::completed
         || autoSliceSource(stamp.identity) != job.ticket.source)
     {
         currentAutoSliceStatus = AutoSliceStatus::stale;

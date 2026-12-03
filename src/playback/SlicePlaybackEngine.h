@@ -49,6 +49,7 @@ private:
     std::atomic<SlicePlaybackSnapshot*> pendingSnapshot { nullptr };
     std::atomic<std::uint64_t> requestedSampleId { 0 };
     std::atomic<std::uint64_t> requestedRevision { 0 };
+    std::atomic<std::uint64_t> requestedFxRevision { 0 };
     std::atomic<float> requestedVolume { 1.0f };
     std::atomic<bool> stopRequested { false };
     SlicePlaybackSnapshot* activeSnapshot = nullptr;

@@ -9,6 +9,7 @@
 #include "SampleEngineTests.h"
 #include "SliceEngineTests.h"
 #include "SlicePlaybackEngineTests.h"
+#include "WorkspaceSliceStateTests.h"
 #include "UiV2SliceParameterCommandTests.h"
 #include "UiV2TransportCommandTests.h"
 #include "TransientAnalyzerTests.h"
@@ -16,6 +17,11 @@
 #include "SliceParametersPanelTests.h"
 
 juce::UnitTest* getBasicFxProcessorTest();
+juce::UnitTest* getFxEngineSchemaTest();
+juce::UnitTest* getFxFactoryPresetTest();
+juce::UnitTest* getFxModuleTest();
+juce::UnitTest* getFxChainRuntimeTest();
+juce::UnitTest* getFxVoicePoolTest();
 juce::UnitTest* getUiV2SliceEditCommandTest();
 
 int main(int argc, char** argv)
@@ -60,6 +66,52 @@ int main(int argc, char** argv)
                 return 1;
         return 0;
     }
+    if (argc > 1 && juce::String(argv[1]) == "--fx-engine-schema-test")
+    {
+        tests.add(getFxEngineSchemaTest());
+        tests.add(getBasicFxProcessorTest());
+        runner.runTests(tests);
+        for (auto i = 0; i < runner.getNumResults(); ++i)
+            if (const auto* result = runner.getResult(i); result != nullptr && result->failures > 0)
+                return 1;
+        return 0;
+    }
+    if (argc > 1 && juce::String(argv[1]) == "--fx-factory-preset-test")
+    {
+        tests.add(getFxFactoryPresetTest());
+        runner.runTests(tests);
+        for (auto i = 0; i < runner.getNumResults(); ++i)
+            if (const auto* result = runner.getResult(i); result != nullptr && result->failures > 0)
+                return 1;
+        return 0;
+    }
+    if (argc > 1 && juce::String(argv[1]) == "--fx-module-test")
+    {
+        tests.add(getFxModuleTest());
+        runner.runTests(tests);
+        for (auto i = 0; i < runner.getNumResults(); ++i)
+            if (const auto* result = runner.getResult(i); result != nullptr && result->failures > 0)
+                return 1;
+        return 0;
+    }
+    if (argc > 1 && juce::String(argv[1]) == "--fx-chain-runtime-test")
+    {
+        tests.add(getFxChainRuntimeTest());
+        runner.runTests(tests);
+        for (auto i = 0; i < runner.getNumResults(); ++i)
+            if (const auto* result = runner.getResult(i); result != nullptr && result->failures > 0)
+                return 1;
+        return 0;
+    }
+    if (argc > 1 && juce::String(argv[1]) == "--fx-voice-pool-test")
+    {
+        tests.add(getFxVoicePoolTest());
+        runner.runTests(tests);
+        for (auto i = 0; i < runner.getNumResults(); ++i)
+            if (const auto* result = runner.getResult(i); result != nullptr && result->failures > 0)
+                return 1;
+        return 0;
+    }
     if (argc > 1 && juce::String(argv[1]) == "--transient-test")
     {
         tests.add(getTransientAnalyzerTest());
@@ -79,11 +131,17 @@ int main(int argc, char** argv)
     tests.add(getTransientAnalyzerTest());
     tests.add(getSliceParametersPanelTest());
     tests.add(getSliceEngineTest());
+    tests.add(getWorkspaceSliceStateTest());
     tests.add(getUiV2SliceParameterCommandTest());
     tests.add(getUiV2TransportCommandTest());
     tests.add(getSlicePlaybackEngineTest());
     tests.add(getSampleEngineTest());
     tests.add(getBasicFxProcessorTest());
+    tests.add(getFxEngineSchemaTest());
+    tests.add(getFxFactoryPresetTest());
+    tests.add(getFxModuleTest());
+    tests.add(getFxChainRuntimeTest());
+    tests.add(getFxVoicePoolTest());
     tests.add(getUiV2SliceEditCommandTest());
     runner.runTests(tests);
 

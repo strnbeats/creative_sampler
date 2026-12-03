@@ -9,12 +9,35 @@
 #include "../playback/SamplePlaybackEngine.h"
 #include "../playback/SlicePlaybackEngine.h"
 #include "../slice/SliceEngine.h"
+#include "../slice/WorkspaceSliceState.h"
 #include "../auto_slicing/AutoSliceSession.h"
 #include "../dsp/BasicFxProcessor.h"
+#include "../dsp/FxChainRuntime.h"
 #include <future>
 #include <optional>
 #include <limits>
+#include <mutex>
 #include <string>
+#include <array>
+
+struct FxMacroDisplaySnapshot
+{
+    struct Macro
+    {
+        std::string label;
+        std::string hint;
+        std::string material;
+        std::array<std::string, 2> targets;
+        double initialValue = 0.0;
+        double value = 0.0;
+    };
+    std::string presetId;
+    std::string presetName;
+    std::array<Macro, 6> macros;
+    std::uint64_t revision = 0;
+    bool pending = false;
+    std::string error;
+};
 
 class CreativeSamplerAudioProcessor final : public juce::AudioProcessor, private juce::Timer
 {
@@ -64,8 +87,12 @@ public:
     const std::optional<SampleMetadata>& currentSampleMetadata() const noexcept { return sampleMetadata; }
     std::shared_ptr<const WaveformData> currentWaveform() const noexcept { return waveform; }
     // Message-thread only. The audio callback never reads or mutates the editable model.
-    SliceEngine& sliceEngineForUi() noexcept { return sliceEngine; }
-    const SliceEngine& sliceEngineForUi() const noexcept { return sliceEngine; }
+    SliceEngine& sliceEngineForUi() noexcept { return workspaceSlices.active(); }
+    const SliceEngine& sliceEngineForUi() const noexcept { return workspaceSlices.active(); }
+    WorkspaceMode workspaceMode() const noexcept { return workspaceSlices.mode(); }
+    bool setWorkspaceMode(WorkspaceMode mode) noexcept;
+    const SliceEngine& basicSliceEngine() const noexcept { return workspaceSlices.basic(); }
+    const SliceEngine& advancedSliceEngine() const noexcept { return workspaceSlices.advanced(); }
     AnalysisResult currentAnalysisResult() const { return analysisCoordinator.latestResult(); }
     AnalysisResultStamp currentAnalysisStamp() const { return analysisCoordinator.latestStamp(); }
     const juce::String& importStatus() const noexcept { return currentImportStatus; }
@@ -77,9 +104,18 @@ public:
     bool setBasicFxParameter(const juce::String& parameter, float normalizedValue) noexcept;
     bool applyBasicFxPreset(const juce::String& presetId) noexcept;
     juce::String basicFxPresetName() const;
+    bool setFactoryPreset(const juce::String& presetId) noexcept;
+    bool setFactoryMacroParameter(int slot, float normalizedValue) noexcept;
+    FxMacroDisplaySnapshot factoryMacroDisplaySnapshot() const;
+    // Internal C++ entry point for FX runtime experiments. Call only from a
+    // worker/control thread; snapshots are prepared here and applied by audio.
+    bool prepareAndPublishFxChain(const fx::ChainState& state, std::uint64_t revision,
+                                  std::string& error);
+    bool prepareAndPublishSliceFxChain(const fx::ChainState& state, std::string& error);
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    bool activateFactoryPreset(int choiceIndex, std::string& error);
     void handleImportResult(AudioImportResult result);
     void publishSliceSnapshotIfNeeded();
     void timerCallback() override;
@@ -100,21 +136,54 @@ private:
         std::optional<auto_slicing::Plan> plan;
         std::string reason;
     };
+    struct FactoryFxCompletion
+    {
+        int choiceIndex = 0;
+        std::uint64_t revision = 0;
+        bool resetMacroValues = false;
+        fx::ChainState chain;
+        std::string presetId;
+        std::unique_ptr<fx::dsp::FxChainSnapshot> snapshot;
+        std::string error;
+    };
+    void queueFactoryChain(fx::ChainState chain, std::string presetId, int choiceIndex,
+                           bool resetMacroValues, std::string& error);
+    void pollFactoryPreset();
     auto_slicing::AutoSliceSession autoSliceSession;
     std::uint64_t autoSliceSourceRevision = 0;
     std::uint64_t autoSliceRequestedGeneration = 0;
     std::optional<AutoSliceJob> queuedAutoSlice;
     std::shared_ptr<AnalysisCancellationToken> autoSliceCancellation;
     std::future<AutoSliceCompletion> autoSliceWorker;
+    std::future<FactoryFxCompletion> factoryFxWorker;
+    int pendingFactoryChoice = -1;
+    std::string factoryPresetError;
 
     juce::AudioProcessorValueTreeState parameters;
     std::atomic<float>* volumeParameter = nullptr;
     std::array<std::atomic<float>*, 4> basicFxParameterValues {};
+    std::array<std::atomic<float>*, 6> fxMacroParameterValues {};
+    std::atomic<float>* fxPresetParameter = nullptr;
     BasicFxProcessor basicFxProcessor;
+    fx::dsp::FxChainRuntime fxChainRuntime;
+    mutable std::mutex fxControlMutex;
+    double fxPreparedSampleRate = 0.0;
+    int fxPreparedChannels = 0;
+    int fxPreparedMaximumBlock = 0;
+    bool fxRuntimePrepared = false;
+    fx::ChainState activeFactoryChain;
+    std::string activeFactoryPresetId { "legacy-basic-v0" };
+    std::uint64_t activeFactoryRevision = 0;
+    int lastAppliedFactoryChoice = 0;
+    fx::ChainState activeSliceFxConfig;
+    std::uint64_t activeSliceFxRevision = 0;
+    int publishedFxLatency = -1;
     SamplePlaybackEngine playbackEngine;
     SlicePlaybackEngine slicePlaybackEngine;
-    SliceEngine sliceEngine;
+    WorkspaceSliceState workspaceSlices;
+    std::uint64_t currentSampleIdentity = 0;
     std::uint64_t publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+    WorkspaceMode publishedWorkspaceMode = WorkspaceMode::advanced;
     SampleHandle currentSample;
     AnalysisCoordinator analysisCoordinator;
     std::shared_ptr<const BPMAnalyzer> bpmAnalyzer;
