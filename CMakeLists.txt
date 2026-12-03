@@ -290,6 +290,11 @@ if (BUILD_TESTING)
         src/auto_slicing/AutoSliceSession.cpp
         src/dsp/ADSREnvelope.cpp
         src/dsp/BandlimitedResampler.cpp
+        src/dsp/BasicFxProcessor.cpp
+        src/dsp/FxEngineSchema.cpp
+        src/dsp/FxModules.cpp
+        src/dsp/FxVoicePool.cpp
+        src/dsp/StatefulFxModules.cpp
         src/playback/SlicePlaybackEngine.cpp
         src/playback/SlicePlaybackSnapshot.cpp
         src/playback/SliceVoice.cpp
@@ -298,6 +303,11 @@ if (BUILD_TESTING)
     )
     target_include_directories(NativeConservativeIntegrationTests PRIVATE src)
     target_compile_definitions(NativeConservativeIntegrationTests PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(NativeConservativeIntegrationTests PRIVATE juce::juce_audio_basics)
+    target_link_libraries(NativeConservativeIntegrationTests PRIVATE
+        juce::juce_audio_basics
+        juce::juce_data_structures
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
     add_test(NAME NativeConservativeIntegrationTests COMMAND NativeConservativeIntegrationTests)
 endif()
