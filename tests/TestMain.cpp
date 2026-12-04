@@ -1,4 +1,5 @@
 #include <juce_core/juce_core.h>
+#include <iostream>
 #include "AnalysisInfrastructureTests.h"
 #include "AutoSlicePlannerTests.h"
 #include "BeatGridEstimatorTests.h"
@@ -24,6 +25,18 @@ juce::UnitTest* getFxChainRuntimeTest();
 juce::UnitTest* getFxVoicePoolTest();
 juce::UnitTest* getUiV2SliceEditCommandTest();
 
+namespace
+{
+class ConsoleUnitTestRunner final : public juce::UnitTestRunner
+{
+protected:
+    void logMessage (const juce::String& message) override
+    {
+        std::cout << message << '\n';
+    }
+};
+}
+
 int main(int argc, char** argv)
 {
     if (argc > 1 && juce::String(argv[1]) == "--benchmark")
@@ -35,7 +48,7 @@ int main(int argc, char** argv)
     if (argc > 1 && juce::String(argv[1]) == "--transient-benchmark")
         return runTransientAnalyzerBenchmarks();
 
-    juce::UnitTestRunner runner;
+    ConsoleUnitTestRunner runner;
     runner.setAssertOnFailure(false);
     runner.setPassesAreLogged(true);
     juce::Array<juce::UnitTest*> tests;
