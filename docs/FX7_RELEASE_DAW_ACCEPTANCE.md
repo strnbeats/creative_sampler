@@ -12,7 +12,7 @@ FX-7 is an acceptance pass, not an FX redesign. It checks release packaging, the
 | Basic/Advanced slice isolation and playback | `WorkspaceSliceStateTests`, playback tests in `CreativeSamplerTests` | Passed in CTest | Check user-facing behavior and MIDI in FL Studio |
 | Production MacroDial and preset browser bridge | Web UI tests and strict TypeScript build | 27/27 tests; strict check passed | Verify loaded JUCE WebView, accessibility and host automation |
 | macOS Release VST3 and Standalone | Current local Release build | Passed, exit 0 | This is not a Windows artifact and does not close FL Studio acceptance |
-| Windows x64 Release VST3/Standalone and published artifact | Existing `.github/workflows/windows-build.yml` | **Not run for the current working tree** | Requires a CI run built from the current source revision |
+| Windows x64 Release VST3/Standalone and published artifact | Windows Actions run #32 on `9c310df3d4041ee7d0cdc0bcf35eba8768f114b2` | **Passed**; artifact published and its pre-upload bundle checks passed | Install this artifact and complete the FL Studio manual checks below |
 | Real VST3 host / FL Studio | No compatible host was available in this pass | **Not tested** | Waiting for the user's FL Studio run |
 
 ## Working copy and release identity
@@ -68,7 +68,7 @@ The manifest is the source of truth for fingerprints, frames and boundaries. Do 
 
 ### Install and record setup
 
-1. Download the artifact named `CreativeSampler-Windows-x64-VST3` from the successful Actions run for the current release revision. Verify its revision/run and that the archive contains the full `Creative Sampler.vst3` bundle. **That artifact is not available yet. Do not install an older artifact as a substitute.**
+1. Download [`CreativeSampler-Windows-x64-VST3` from Actions run #32](https://github.com/strnbeats/creative_sampler/actions/runs/47297684500/artifacts/15823452538), built from commit `9c310df3d4041ee7d0cdc0bcf35eba8768f114b2`. The workflow validated the VST3 bundle, including a non-empty Windows x64 binary and `moduleinfo.json`, before upload. GitHub reports SHA-256 `c306855c7460caa3a8af95afce3e1ba04794833e26e682b3c6617d6c4911c637` and size 4,408,328 bytes. Do not use an older artifact from a different run.
 2. Close FL Studio. Move the old `Creative Sampler.vst3` out of `C:\Program Files\Common Files\VST3\` as a backup, then copy the new bundle there.
 3. Open FL Studio's Plugin Manager, rescan VST3 plugins, and create a new project. Record FL Studio version, Windows version, audio device, sample rate, buffer size, artifact run/revision, and test project path.
 4. Copy the four WAVs from the kit's `wav` folder to a working test folder. Keep the originals unchanged.
@@ -118,8 +118,8 @@ Do not treat a screen appearance alone as sound-quality approval. This acceptanc
 
 - **Automated:** See the dated FX-7.2.1 release validation report for the latest local results. The earlier FX-7 run counts below are historical and are superseded by that report.
 - **Host smoke test:** Not tested in this FX-7 pass. No compatible host application was present in the searched local application locations. The prior AudioPluginHost check reported no sample loaded and is not evidence of this release's sound path.
-- **FL Studio manual acceptance:** Waiting for a current Windows artifact and the user's FL Studio run.
-- **FX-7:** Incomplete. The current Windows build/artifact, actual VST3 host checks, automation/state recall, MIDI and manual Basic/Advanced acceptance remain open. C.24 also remains open until the user confirms the current VST3 in FL Studio.
+- **FL Studio manual acceptance:** Current Windows artifact is available; waiting for the user's FL Studio run.
+- **FX-7:** Incomplete. The current Windows build and artifact are available; actual VST3 host checks, automation/state recall, MIDI and manual Basic/Advanced acceptance remain open. C.24 also remains open until the user confirms the current VST3 in FL Studio.
 
 ## FX-7.2 feedback acceptance additions
 
@@ -132,3 +132,9 @@ Specific observations to record during that run:
 - Confirm whether phase-aligned layering clips at the chosen output level; the engine now sums voices without automatic per-voice attenuation.
 - Confirm that a Basic envelope Note Off stops its source voice while global Delay/Space tails continue. Offline coverage now verifies this combined source-voice/global-tail path; real host behavior still needs confirmation.
 - Verify envelope parameter save/restore and host automation in a real project session.
+
+## FX-7.2.1 Windows Release Candidate update
+
+Run [#32](https://github.com/strnbeats/creative_sampler/actions/runs/47297684500) succeeded on `fx7-release-candidate` at commit `9c310df3d4041ee7d0cdc0bcf35eba8768f114b2`. Windows x64 VST3 and Standalone builds completed, `CreativeSamplerTests` built, CTest passed 15/15, bundle validation passed, and the `CreativeSampler-Windows-x64-VST3` artifact was uploaded. See [FX-7.2.1 Release Validation](FX7_2_1_RELEASE_VALIDATION.md) for all checks, artifact digest and remaining FL Studio acceptance steps.
+
+The artifact's Actions page reports SHA-256 `c306855c7460caa3a8af95afce3e1ba04794833e26e682b3c6617d6c4911c637` and size 4,408,328 bytes. Browser download was attempted but timed out; the Windows workflow itself verified the x64 PE binary and `moduleinfo.json` before upload. This is build/package acceptance evidence, not a local extraction check or host smoke test. The user still needs to install and exercise it in FL Studio.

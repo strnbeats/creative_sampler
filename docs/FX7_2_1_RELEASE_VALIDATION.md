@@ -4,7 +4,7 @@
 
 This is a release-validation and stabilization pass for FX-7.2. It does not change the approved Basic Mode composition or add features. Work continued on local branch `fx7-release-candidate`, based on `9fd8c7bb3da95707d2a5f8a90d62698348bee1e2`. Existing C.24–C.26 and FX-1–FX-7 work was preserved. The working tree also contains earlier untracked C.12–C.19 documents, scripts, fixtures and local cache files; they are not part of this release commit and remain untouched.
 
-The local release checks now pass, and a project-state restore defect was corrected. A current Windows artifact still requires a CI run on the committed FX-7.2.1 revision. FL Studio acceptance remains a user test.
+The local release checks pass, a project-state restore defect was corrected, and a current Windows Release artifact has now been built from the pushed FX-7.2.1 revision. FL Studio acceptance remains a user test.
 
 ## Findings and corrections
 
@@ -67,19 +67,28 @@ The bundle contains `Contents/MacOS/Creative Sampler` (Mach-O 64-bit arm64) and 
 | Local FX-4 CPU measurement | **12.48% realtime**, single local measurement |
 | Steinberg VST3 SDK `ModuleInfoLib` parse of fresh metadata | Exit 0 |
 | macOS ad-hoc bundle signature verify | Exit 0 |
-| `git diff --check` | Exit 0 before final documentation changes; rerun before commit |
+| Windows workflow run #32 (`9c310df3d4041ee7d0cdc0bcf35eba8768f114b2`) | **Success**, 13m 46s; [Actions run](https://github.com/strnbeats/creative_sampler/actions/runs/47297684500) |
+| Windows x64 Release VST3 and Standalone | Exit 0 in Windows Actions |
+| Windows `CreativeSamplerTests` build and CTest | Exit 0; **15/15 CTest passed** |
+| Windows VST3 bundle validation | Passed before upload: non-empty x64 PE binary and `Contents/Resources/moduleinfo.json` present |
+| Windows artifact upload | Passed; 4,408,328 bytes (4.2 MB); SHA-256 `c306855c7460caa3a8af95afce3e1ba04794833e26e682b3c6617d6c4911c637` |
+| `git diff --check` | Exit 0 after final documentation updates |
 
 An intermediate run of the extended voice-steal test failed because the fixture used simultaneous sample offsets and slices short enough for earlier voices to finish; this was a test-fixture issue. The fixture was corrected to advance the audio frame between triggers and use longer, low-level slices. The focused playback suite and final full CTest then passed.
 
 ## Windows RC and artifact
 
-The existing `.github/workflows/windows-build.yml` supports `workflow_dispatch`; the intended Windows run must target the pushed `fx7-release-candidate` commit. The current local source has not yet been pushed in this report. Windows x64 VST3/Standalone, Windows tests/CTest, bundle validation, artifact upload, and artifact SHA-256 are therefore **not yet confirmed**. No prior Windows artifact is substituted for this revision.
+The existing `.github/workflows/windows-build.yml` was manually dispatched against branch `fx7-release-candidate`. Run [#32](https://github.com/strnbeats/creative_sampler/actions/runs/47297684500) completed successfully from commit [`9c310df3d4041ee7d0cdc0bcf35eba8768f114b2`](https://github.com/strnbeats/creative_sampler/commit/9c310df3d4041ee7d0cdc0bcf35eba8768f114b2). The build job completed all Windows x64 Release VST3, Standalone, test-target, CTest, bundle-validation and artifact-upload steps. CTest passed 15/15.
 
-After the current revision is committed and pushed, the existing workflow should be dispatched on that branch. The artifact is acceptable only if its run SHA matches that commit and the archive contains a non-empty `Contents/x86_64-win/Creative Sampler.vst3` binary plus `Contents/Resources/moduleinfo.json`.
+The published artifact is [`CreativeSampler-Windows-x64-VST3`](https://github.com/strnbeats/creative_sampler/actions/runs/47297684500/artifacts/15823452538), 4,408,328 bytes (4.2 MB). GitHub reports artifact SHA-256 `c306855c7460caa3a8af95afce3e1ba04794833e26e682b3c6617d6c4911c637`. The workflow validated the staged bundle before upload and found the non-empty Windows x64 PE plug-in binary under `Contents/x86_64-win` and `Contents/Resources/moduleinfo.json`. A direct browser download was attempted but timed out, so the ZIP was not independently extracted and hashed locally; the digest above is GitHub's uploaded-artifact digest.
+
+The immediately preceding run #31 on `dd9ec80342c9c8893cbbf50e1b2562e5004c89b0` built successfully but CTest reported 13/15. The JUCE test runner was writing detailed failures only to the Windows debugger, obscuring assertion output in Actions. The follow-up commit routes test logs to stdout; run #32 then passed all 15 tests. No tests were removed or weakened.
+
+One non-fatal Actions warning remains: `actions/checkout@v4`, `actions/setup-node@v4` and `actions/upload-artifact@v4` currently target Node.js 20 and GitHub reports that they are being forced to Node.js 24. It did not affect this run.
 
 ## Manual acceptance still required
 
-After obtaining the current Windows artifact, install it in FL Studio and verify:
+Download the current [Windows VST3 artifact](https://github.com/strnbeats/creative_sampler/actions/runs/47297684500/artifacts/15823452538). Close FL Studio, back up/remove the old `Creative Sampler.vst3` from `C:\Program Files\Common Files\VST3\`, extract the complete bundle there, reopen Plugin Manager and rescan. Then verify:
 
 - Basic/Advanced switching while loading and playing a sample, without moving or merging the two Slice Plans.
 - Basic automatic chops, Slice Keyboard note mapping/highlighting and computer-key/MIDI playback.
@@ -91,6 +100,6 @@ After obtaining the current Windows artifact, install it in FL Studio and verify
 
 **Automated:** passed locally as listed above.
 **Host smoke test of this revision:** not tested. The visible AudioPluginHost window was an older UI build with no sample loaded.
-**FL Studio manual acceptance:** waiting for the user after a verified current Windows artifact is available.
+**FL Studio manual acceptance:** waiting for the user to install and test the current artifact in FL Studio.
 
 FX-7 and C.24 remain open until the user tests the current Windows VST3 in FL Studio.
