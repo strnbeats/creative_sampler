@@ -8,7 +8,7 @@ This change continues the state-persistence and drag-and-drop implementation on 
 
 ### Factory preset recall
 
-The saved factory ID and chain were serialized separately from the APVTS `fx_preset` choice. The state writer and restore path overrode APVTS's `value` with `convertTo0to1(choiceIndex)`, but JUCE serializes that choice as its denormalised index. On restore, values could therefore become a different selection (and the final `Initial` index was especially vulnerable). Serialization now writes the actual choice index in both directions. Runtime reads continue to use APVTS's denormalised raw choice value; the shared helper makes that interpretation explicit in host preparation, polling, and UI status reporting.
+The saved factory ID and chain were serialized separately from the APVTS `fx_preset` choice. APVTS exposes the raw parameter as a denormalised choice index, which is also the representation stored in its ValueTree. Runtime selection uses that index directly, and state restore derives it from the stable factory preset ID before updating APVTS. A shared helper keeps the runtime interpretation consistent in host preparation, polling, and UI status reporting.
 
 The persistence regression constructs state for every registered factory ID, including `Initial`, assigns six distinct macro values, restores it, and saves it again. It checks the restored factory ID/name, macro values, and chain node count. The existing factory-state reader still validates the separate legacy mirror; old APVTS IDs and the `legacy-basic-v0` path are unchanged.
 
@@ -47,7 +47,7 @@ No automated browser drag/resize run was available in this pass. Edge drags, den
 | Production WebView build (`npm run build:v2`) | Exit 0 |
 | Release VST3 and Standalone build | Exit 0 |
 | `git diff --check` | Exit 0 after final implementation and documentation edits |
-| Windows x64 Actions / artifact | Pending release commit and workflow dispatch |
+| Windows x64 Actions / artifact | First run failed in `Fx7PluginEnvelopeStateTests`; the failure is under investigation and a diagnostic rerun is pending |
 | FL Studio acceptance | Not tested; awaiting user installation and review |
 
 The macOS VST3 build printed JUCE's ad-hoc signing/resource message and regenerated `moduleinfo.json`; the target completed successfully. This build output alone is not Windows packaging validation or host acceptance.

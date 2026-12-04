@@ -141,7 +141,8 @@ public:
                     CreativeSamplerAudioProcessor restored;
                     restored.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
                     const auto display = restored.factoryMacroDisplaySnapshot();
-                    expectEquals(juce::String(display.presetId.c_str()), juce::String(preset.id.c_str()));
+                    expectEquals(juce::String(display.presetId.c_str()), juce::String(preset.id.c_str()),
+                        "Restore status: " + restored.importStatus());
                     expectEquals(juce::String(display.presetName.c_str()), juce::String(preset.name.c_str()));
                     auto* restoredChoice = dynamic_cast<juce::RangedAudioParameter*>(
                         restored.parameterState().getParameter("fx_preset"));

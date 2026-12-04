@@ -31,7 +31,7 @@ int currentFactoryChoice(const juce::AudioProcessorValueTreeState& state,
     auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(state.getParameter("fx_preset"));
     if (parameter == nullptr)
         return 0;
-    // APVTS exposes its denormalised choice index through the raw value.
+    // APVTS raw values are denormalised choice indices.
     return static_cast<int>(std::lround(rawValue->load(std::memory_order_relaxed)));
 }
 
