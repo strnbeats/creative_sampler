@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSliceKeyboardSlots, sliceKeyboardNoteForKey } from '../app/sliceKeyboardModel.ts';
+import { buildSliceKeyboardSlots, isSliceKeyboardNoteMapped, sliceKeyboardNoteForKey } from '../app/sliceKeyboardModel.ts';
 
 test('slice keyboard exposes real plan MIDI notes, empty slots, grouped assignments, and computer keys', () => {
   const slots = buildSliceKeyboardSlots([
@@ -18,6 +18,8 @@ test('slice keyboard exposes real plan MIDI notes, empty slots, grouped assignme
   assert.equal(sliceKeyboardNoteForKey('A'), 60);
   assert.equal(sliceKeyboardNoteForKey('j'), 71);
   assert.equal(sliceKeyboardNoteForKey('z'), null);
+  assert.equal(isSliceKeyboardNoteMapped(slots.flatMap(slot => slot.slices), 60), true);
+  assert.equal(isSliceKeyboardNoteMapped(slots.flatMap(slot => slot.slices), 61), false);
 });
 
 test('empty plans do not create decorative or playable keyboard slots', () => {

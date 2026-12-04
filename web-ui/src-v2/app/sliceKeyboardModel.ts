@@ -27,3 +27,7 @@ export function sliceKeyboardNoteForKey(key: string): number | null {
   const index = computerKeys.indexOf(key.toLowerCase());
   return index < 0 ? null : 60 + index;
 }
+
+export function isSliceKeyboardNoteMapped(slices: readonly { midiNote: number }[], midiNote: number): boolean {
+  return slices.some(slice => slice.midiNote === midiNote);
+}

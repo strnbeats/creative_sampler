@@ -11,7 +11,7 @@ import { Waveform, type AmplitudeMode } from './Waveform';
 import { useSamplerState } from './useSamplerState';
 import { resolveSlice } from './sliceInteraction';
 import { SliceParameterQueue, type SliceParameterValues } from './sliceParameterQueue';
-import { buildSliceKeyboardSlots, sliceKeyboardNoteForKey } from './sliceKeyboardModel';
+import { buildSliceKeyboardSlots, isSliceKeyboardNoteMapped, sliceKeyboardNoteForKey } from './sliceKeyboardModel';
 import './app.css';
 
 export function App() {
@@ -223,6 +223,8 @@ function SliceKeyboard({ slices, sampleRate, activeVoices }: {
   activeVoices: readonly number[];
 }) {
   const held = useRef(new Set<number>());
+  const mappedSlices = useRef(slices);
+  mappedSlices.current = slices;
   const trigger = (note: number, action: 'on' | 'off') => {
     void nativeBridge.playSliceNote(note, 100, action).catch(() => undefined);
   };
@@ -235,8 +237,9 @@ function SliceKeyboard({ slices, sampleRate, activeVoices }: {
     const down = (event: KeyboardEvent) => {
       const index = keyIndex(event);
       if (index < 0 || event.repeat) return;
-      event.preventDefault();
       const note = 60 + index;
+      if (!isSliceKeyboardNoteMapped(mappedSlices.current, note)) return;
+      event.preventDefault();
       held.current.add(note);
       trigger(note, 'on');
     };

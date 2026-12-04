@@ -38,6 +38,7 @@ private:
     {
         std::unique_ptr<ModuleProcessor> processor;
         ParameterBlock baseParameters;
+        ParameterBlock neutralParameters;
         ParameterBlock parameters;
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wet;
         bool legacy = false;

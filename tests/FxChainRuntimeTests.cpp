@@ -309,6 +309,49 @@ public:
             runtime.reclaimRetired();
         }
 
+        beginTest("All-zero macros drain stateful factory tails before FX is re-enabled");
+        {
+            const auto* preset = fx::findFactoryPreset("pink-meltdown");
+            expect(preset != nullptr);
+            if (preset != nullptr)
+            {
+                std::string error;
+                fx::dsp::FxChainRuntime runtime;
+                expect(runtime.prepare(48000.0, 2, 128));
+                auto prepared = fx::dsp::FxChainRuntime::prepareSnapshot(
+                    preset->chain, 48000.0, 2, 128, 1, error, preset);
+                expect(prepared != nullptr, juce::String::fromUTF8(error.c_str()));
+                expect(runtime.publish(std::move(prepared)));
+
+                juce::AudioBuffer<float> block(2, 128);
+                block.clear();
+                block.setSample(0, 0, 0.8f);
+                block.setSample(1, 0, 0.8f);
+                fx::MacroValues active {};
+                for (std::size_t slot = 0; slot < active.size(); ++slot)
+                    active[slot] = preset->macros[slot].initialValue;
+                runtime.process(block, {}, active);
+
+                for (int frame = 0; frame < 900; ++frame)
+                {
+                    block.clear();
+                    runtime.process(block, {}, {});
+                }
+
+                float reactivatedPeak = 0.0f;
+                for (int frame = 0; frame < 8; ++frame)
+                {
+                    block.clear();
+                    runtime.process(block, {}, active);
+                    reactivatedPeak = juce::jmax(reactivatedPeak,
+                        block.getMagnitude(0, 0, block.getNumSamples()));
+                }
+                expect(reactivatedPeak < 1.0e-6f,
+                    "Stateful factory FX must not reveal a stale tail after a sustained zero-macro state.");
+                runtime.reclaimRetired();
+            }
+        }
+
         beginTest("Callback processing performs no heap allocation and handles stereo/sample chunks");
         {
             for (const auto rate : { 44100.0, 48000.0, 96000.0 })

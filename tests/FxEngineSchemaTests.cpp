@@ -173,6 +173,52 @@ public:
             expect(!validation.valid());
             expect(fx::toValueTree(output).isEquivalentTo(before));
         }
+
+        beginTest("Version 2 FX parameter properties round-trip and version 1 child trees migrate");
+        {
+            const auto source = fx::migrateLegacyBasicFx(.73, .21, .42, .58);
+            const auto currentTree = fx::toValueTree(source);
+            expectEquals(static_cast<int>(currentTree.getProperty("serializationVersion", 0)), 2);
+            expectEquals(currentTree.getChild(0).getNumChildren(), 0);
+            const auto currentXml = currentTree.createXml();
+            expect(currentXml != nullptr);
+            if (currentXml != nullptr)
+            {
+                fx::ChainState restored;
+                fx::Validation validation;
+                expect(fx::fromValueTree(juce::ValueTree::fromXml(*currentXml), restored, validation));
+                expect(fx::toValueTree(restored).isEquivalentTo(currentTree));
+            }
+
+            // Version 1 projects wrote each parameter as a repeated child.
+            juce::ValueTree oldTree("FX_ENGINE_STATE");
+            oldTree.setProperty("schemaVersion", source.schemaVersion, nullptr);
+            oldTree.setProperty("presetId", juce::String::fromUTF8(source.presetId.c_str()), nullptr);
+            auto oldNode = juce::ValueTree("NODE");
+            const auto& node = source.nodes.front();
+            oldNode.setProperty("nodeId", juce::String::fromUTF8(node.nodeId.c_str()), nullptr);
+            oldNode.setProperty("effectType", juce::String::fromUTF8(node.effectType.c_str()), nullptr);
+            oldNode.setProperty("scope", "global", nullptr);
+            oldNode.setProperty("enabled", node.enabled, nullptr);
+            oldNode.setProperty("mix", node.mix, nullptr);
+            for (const auto& value : node.parameters)
+            {
+                auto parameter = juce::ValueTree("PARAMETER");
+                parameter.setProperty("id", juce::String::fromUTF8(value.id.c_str()), nullptr);
+                parameter.setProperty("value", value.value, nullptr);
+                oldNode.addChild(parameter, -1, nullptr);
+            }
+            oldTree.addChild(oldNode, -1, nullptr);
+            const auto oldXml = oldTree.createXml();
+            expect(oldXml != nullptr);
+            if (oldXml != nullptr)
+            {
+                fx::ChainState migrated;
+                fx::Validation validation;
+                expect(fx::fromValueTree(juce::ValueTree::fromXml(*oldXml), migrated, validation));
+                expect(fx::toValueTree(migrated).isEquivalentTo(currentTree));
+            }
+        }
     }
 };
 }

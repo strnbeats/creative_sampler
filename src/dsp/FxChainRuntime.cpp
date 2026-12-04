@@ -69,7 +69,7 @@ bool FxChainSnapshot::process(juce::AudioBuffer<float>& buffer,
         buffer.clear();
         for (auto& node : nodes)
         {
-            node.parameters = node.baseParameters;
+            node.parameters = node.neutralParameters;
             node.processor->process(buffer, node.parameters);
             buffer.clear(); // discard each node's tail before it reaches the next node
         }
@@ -200,6 +200,26 @@ std::unique_ptr<FxChainSnapshot> FxChainSnapshot::prepareSnapshot(
             FxChainSnapshot::NodeRuntime runtime;
             runtime.processor = std::move(processor);
             runtime.baseParameters = parameters;
+            runtime.neutralParameters = parameters;
+            for (std::size_t parameterIndex = 0;
+                 parameterIndex < effect->parameters.size()
+                    && parameterIndex < runtime.neutralParameters.values.size();
+                 ++parameterIndex)
+            {
+                const auto& spec = effect->parameters[parameterIndex];
+                auto& value = runtime.neutralParameters.values[parameterIndex];
+                if (spec.id == "mix" || spec.id == "feedback" || spec.id == "driveDb"
+                    || spec.id == "bias" || spec.id == "depthMs" || spec.id == "jitter"
+                    || spec.id == "ditherEnabled" || spec.id == "gateDepth"
+                    || spec.id == "positionSprayMs" || spec.id == "stereoSpread")
+                    value = 0.0;
+                else if (spec.id == "repeatCount")
+                    value = 1.0;
+                else if (spec.id == "decaySec")
+                    value = spec.minimum;
+                else if (spec.id == "pitchSemitones")
+                    value = 0.0;
+            }
             runtime.parameters = parameters;
             runtime.legacy = node.effectType == "legacy-basic";
             runtime.wet.reset(sampleRate, 0.010);

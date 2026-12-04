@@ -149,6 +149,7 @@ public:
             if (snapshot == nullptr) continue;
             expect(runtime.publish(std::move(snapshot)));
             juce::AudioBuffer<float> audio(2, 64);
+            audio.clear();
             audio.setSample(0, 0, .8f);
             audio.setSample(1, 0, -.8f);
             juce::AudioBuffer<float> dry(2, 64);
@@ -167,6 +168,90 @@ public:
                     outputFinite = outputFinite && std::isfinite(audio.getSample(channel, frame));
             expect(outputFinite, "Non-finite DSP output for factory preset "
                 + juce::String::fromUTF8(preset.id.c_str()));
+        }
+
+        beginTest("Digital Heartbeat stays finite at macro endpoints and after zero-macro reactivation");
+        {
+            const auto* preset = fx::findFactoryPreset("digital-heartbeat");
+            expect(preset != nullptr);
+            if (preset != nullptr)
+            {
+                fx::dsp::FxChainRuntime runtime;
+                expect(runtime.prepare(48000.0, 2, 128));
+                std::string error;
+                auto snapshot = fx::dsp::FxChainRuntime::prepareSnapshot(
+                    preset->chain, 48000.0, 2, 128, 1, error, preset);
+                expect(snapshot != nullptr, juce::String::fromUTF8(error.c_str()));
+                if (snapshot != nullptr)
+                {
+                    expect(runtime.publish(std::move(snapshot)));
+                    std::vector<fx::MacroValues> endpointValues;
+                    fx::MacroValues allZero {}, allOne {};
+                    allOne.fill(1.0);
+                    endpointValues.push_back(allZero);
+                    endpointValues.push_back(allOne);
+                    for (std::size_t slot = 0; slot < preset->macros.size(); ++slot)
+                    {
+                        auto atZero = fx::MacroValues {};
+                        auto atOne = fx::MacroValues {};
+                        for (std::size_t other = 0; other < preset->macros.size(); ++other)
+                            atZero[other] = atOne[other] = preset->macros[other].initialValue;
+                        atZero[slot] = 0.0;
+                        atOne[slot] = 1.0;
+                        endpointValues.push_back(atZero);
+                        endpointValues.push_back(atOne);
+                    }
+                    fx::MacroValues initial {};
+                    for (std::size_t slot = 0; slot < initial.size(); ++slot)
+                        initial[slot] = preset->macros[slot].initialValue;
+                    endpointValues.push_back(initial);
+
+                    juce::AudioBuffer<float> audio(2, 128);
+                    for (const auto& macros : endpointValues)
+                    {
+                        for (int frame = 0; frame < audio.getNumSamples(); ++frame)
+                        {
+                            const auto phase = juce::MathConstants<double>::twoPi
+                                * 997.0 * static_cast<double>(frame) / 48000.0;
+                            const auto sample = static_cast<float>(0.85 * std::sin(phase));
+                            audio.setSample(0, frame, sample);
+                            audio.setSample(1, frame, -sample);
+                        }
+                        runtime.process(audio, {}, macros);
+                        bool finite = true;
+                        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+                            for (int frame = 0; frame < audio.getNumSamples(); ++frame)
+                                finite = finite && std::isfinite(audio.getSample(channel, frame));
+                        expect(finite, "Digital Heartbeat emitted non-finite output at a valid macro endpoint.");
+                    }
+
+                    // Drive stateful modules with an active signal, let them drain while all macros are zero,
+                    // then re-enable the preset with silence. Any output now would be a stale FX tail.
+                    for (int block = 0; block < 16; ++block)
+                    {
+                        audio.clear();
+                        if (block == 0)
+                            for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+                                audio.setSample(channel, 0, 0.8f);
+                        runtime.process(audio, {}, initial);
+                    }
+                    for (int block = 0; block < 900; ++block)
+                    {
+                        audio.clear();
+                        runtime.process(audio, {}, allZero);
+                    }
+                    audio.clear();
+                    runtime.process(audio, {}, initial);
+                    bool reenabledFinite = true;
+                    for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+                        for (int frame = 0; frame < audio.getNumSamples(); ++frame)
+                            reenabledFinite = reenabledFinite && std::isfinite(audio.getSample(channel, frame));
+                    expect(reenabledFinite, "Digital Heartbeat became non-finite after zero-macro reactivation.");
+                    expect(audio.getMagnitude(0, 0, audio.getNumSamples()) < 1.0e-6f,
+                        "Digital Heartbeat revealed a stale tail after zero-macro drain and reactivation.");
+                    runtime.reclaimRetired();
+                }
+            }
         }
     }
 };

@@ -21,6 +21,11 @@ juce::String stringFromUtf8(const std::string& value)
     return juce::String::fromUTF8(value.data(), static_cast<int>(value.size()));
 }
 
+juce::Identifier serializedParameterProperty(const std::string& parameterId)
+{
+    return juce::Identifier("p_" + parameterId);
+}
+
 const std::vector<EffectSpec> effectRegistry {
     { "legacy-basic", { p("tone", 0.0, 1.0, 1.0), p("drive", 0.0, 1.0, 0.0),
                          p("echo", 0.0, 1.0, 0.0), p("blend", 0.0, 1.0, 0.0) },
@@ -239,6 +244,10 @@ juce::ValueTree toValueTree(const ChainState& state)
 {
     juce::ValueTree tree("FX_ENGINE_STATE");
     tree.setProperty("schemaVersion", state.schemaVersion, nullptr);
+    // XML ValueTree round-trips on Windows have been observed to drop the
+    // first repeated PARAMETER child. Store v2 parameters as named node
+    // properties while retaining the v1 child reader for existing projects.
+    tree.setProperty("serializationVersion", 2, nullptr);
     tree.setProperty("presetId", stringFromUtf8(state.presetId), nullptr);
     for (const auto& node : state.nodes)
     {
@@ -249,12 +258,7 @@ juce::ValueTree toValueTree(const ChainState& state)
         nodeTree.setProperty("enabled", node.enabled, nullptr);
         nodeTree.setProperty("mix", node.mix, nullptr);
         for (const auto& parameter : node.parameters)
-        {
-            juce::ValueTree parameterTree("PARAMETER");
-            parameterTree.setProperty("id", stringFromUtf8(parameter.id), nullptr);
-            parameterTree.setProperty("value", parameter.value, nullptr);
-            nodeTree.addChild(parameterTree, -1, nullptr);
-        }
+            nodeTree.setProperty(serializedParameterProperty(parameter.id), parameter.value, nullptr);
         tree.addChild(nodeTree, -1, nullptr);
     }
     return tree;
@@ -274,6 +278,9 @@ bool fromValueTree(const juce::ValueTree& tree, ChainState& result, Validation& 
     };
     ChainState parsed;
     parsed.schemaVersion = static_cast<int>(tree.getProperty("schemaVersion", 0));
+    const auto serializationVersion = static_cast<int>(tree.getProperty("serializationVersion", 1));
+    if (serializationVersion < 1 || serializationVersion > 2)
+        return malformed("FX state uses an unsupported serialization version.");
     parsed.presetId = tree.getProperty("presetId").toString().toStdString();
     for (int childIndex = 0; childIndex < tree.getNumChildren(); ++childIndex)
     {
@@ -292,17 +299,34 @@ bool fromValueTree(const juce::ValueTree& tree, ChainState& result, Validation& 
             return malformed("Node enabled field must be boolean.");
         const auto mix = nodeTree.getProperty("mix");
         if (!readNumericProperty(mix, node.mix)) return malformed("Node mix must be numeric.");
-        for (int parameterIndex = 0; parameterIndex < nodeTree.getNumChildren(); ++parameterIndex)
+        if (serializationVersion == 1)
         {
-            const auto parameterTree = nodeTree.getChild(parameterIndex);
-            if (!parameterTree.hasType("PARAMETER"))
-                return malformed("Node may contain only PARAMETER children.");
-            const auto value = parameterTree.getProperty("value");
-            double parsedValue = 0.0;
-            if (!readNumericProperty(value, parsedValue))
-                return malformed("Parameter value must be numeric.");
-            node.parameters.push_back({ parameterTree.getProperty("id").toString().toStdString(),
-                                        parsedValue });
+            for (int parameterIndex = 0; parameterIndex < nodeTree.getNumChildren(); ++parameterIndex)
+            {
+                const auto parameterTree = nodeTree.getChild(parameterIndex);
+                if (!parameterTree.hasType("PARAMETER"))
+                    return malformed("Node may contain only PARAMETER children.");
+                const auto value = parameterTree.getProperty("value");
+                double parsedValue = 0.0;
+                if (!readNumericProperty(value, parsedValue))
+                    return malformed("Parameter value must be numeric.");
+                node.parameters.push_back({ parameterTree.getProperty("id").toString().toStdString(),
+                                            parsedValue });
+            }
+        }
+        else
+        {
+            if (nodeTree.getNumChildren() != 0)
+                return malformed("Version 2 FX nodes store parameters as properties.");
+            if (const auto* effect = findEffect(node.effectType))
+                for (const auto& spec : effect->parameters)
+                {
+                    double parsedValue = 0.0;
+                    if (!readNumericProperty(nodeTree.getProperty(
+                            serializedParameterProperty(spec.id)), parsedValue))
+                        return malformed("Node is missing or has an invalid serialized parameter.");
+                    node.parameters.push_back({ spec.id, parsedValue });
+                }
         }
         parsed.nodes.push_back(std::move(node));
     }
