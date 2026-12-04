@@ -217,6 +217,22 @@ if (BUILD_TESTING)
     add_test(NAME FxModuleTests COMMAND CreativeSamplerTests --fx-module-test)
     add_test(NAME FxChainRuntimeTests COMMAND CreativeSamplerTests --fx-chain-runtime-test)
     add_test(NAME FxVoicePoolTests COMMAND CreativeSamplerTests --fx-voice-pool-test)
+    add_test(NAME SlicePlaybackEngineTests COMMAND CreativeSamplerTests --slice-playback-test)
+
+    add_executable(Fx7PluginStateTests tests/Fx7PluginStateTests.cpp tests/Fx7PluginStateMain.cpp)
+    target_include_directories(Fx7PluginStateTests PRIVATE src)
+    target_compile_definitions(Fx7PluginStateTests PRIVATE JUCE_UNIT_TESTS=1)
+    target_link_libraries(Fx7PluginStateTests PRIVATE
+        CreativeSampler
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_gui_extra
+        juce::juce_core
+        juce::juce_events
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
+    add_test(NAME Fx7PluginEnvelopeStateTests COMMAND Fx7PluginStateTests)
 endif()
 
 juce_add_console_app(AutoSlicingValidationRunner PRODUCT_NAME "Auto Slicing Validation Runner")

@@ -13,12 +13,26 @@ public:
 
     void runTest() override
     {
-        beginTest("Ten executable factory chains define all sixty valid macro assignments");
-        expectEquals(static_cast<int>(fx::factoryPresets().size()), 10);
+        beginTest("Factory chains define mapped presets and a true empty-chain Initial bypass");
+        expectEquals(static_cast<int>(fx::factoryPresets().size()), 11);
         for (const auto& preset : fx::factoryPresets())
         {
             expect(fx::findFactoryPreset(preset.id) == &preset);
+            if (preset.id == "initial")
+            {
+                expect(preset.chain.nodes.empty());
+                expect(!preset.macrosEnabled, "Initial must disable factory macro controls.");
+                for (const auto& macro : preset.macros)
+                    expect(macro.targets.empty());
+                auto saved = fx::toFactoryPresetValueTree(preset.id, preset.chain);
+                std::string restoredId, error;
+                fx::ChainState restored;
+                expect(fx::fromFactoryPresetValueTree(saved, restoredId, restored, error));
+                expect(restoredId == "initial" && restored.nodes.empty());
+                continue;
+            }
             expect(fx::validate(preset.chain, true).valid());
+            expect(preset.macrosEnabled);
             int mappings = 0;
             for (const auto& macro : preset.macros)
             {
@@ -42,6 +56,9 @@ public:
                             foundNode = std::any_of(node.parameters.begin(), node.parameters.end(),
                                 [&target](const auto& parameter) { return parameter.id == target.parameterId; });
                     expect(foundNode);
+                    if (target.parameterId == "mix" || target.parameterId == "feedback")
+                        expectEquals(fx::evaluateMacroTarget(target, 0.0), 0.0,
+                            "An intensity mapping must reach neutral at macro zero.");
                 }
             }
             expectEquals(mappings, 12);
@@ -96,6 +113,18 @@ public:
         beginTest("Factory macro values create distinct executable parameter states");
         for (const auto& preset : fx::factoryPresets())
         {
+            if (preset.id == "initial")
+            {
+                std::array<double, 6> initial {};
+                std::array<double, 6> maximum {};
+                maximum.fill(1.0);
+                fx::ChainState initialState, maximumState;
+                std::string error;
+                expect(fx::applyMacroValues(preset, initial, initialState, error));
+                expect(fx::applyMacroValues(preset, maximum, maximumState, error));
+                expect(fx::toValueTree(initialState).isEquivalentTo(fx::toValueTree(maximumState)));
+                continue;
+            }
             std::array<double, 6> low {}, high {};
             low.fill(0.0);
             high.fill(1.0);
@@ -122,10 +151,16 @@ public:
             juce::AudioBuffer<float> audio(2, 64);
             audio.setSample(0, 0, .8f);
             audio.setSample(1, 0, -.8f);
+            juce::AudioBuffer<float> dry(2, 64);
+            dry.makeCopyOf(audio);
             fx::MacroValues initial {};
             for (std::size_t slot = 0; slot < initial.size(); ++slot)
                 initial[slot] = preset.macros[slot].initialValue;
             runtime.process(audio, {}, initial);
+            if (preset.id == "initial")
+                for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+                    for (int frame = 0; frame < audio.getNumSamples(); ++frame)
+                        expectEquals(audio.getSample(channel, frame), dry.getSample(channel, frame));
             bool outputFinite = true;
             for (int channel = 0; channel < audio.getNumChannels(); ++channel)
                 for (int frame = 0; frame < audio.getNumSamples(); ++frame)

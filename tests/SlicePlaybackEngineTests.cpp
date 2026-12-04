@@ -1,6 +1,7 @@
 #include "SlicePlaybackEngineTests.h"
 #include "../src/ui/SliceParameterBinding.h"
 #include "../src/playback/SlicePlaybackEngine.h"
+#include "../src/dsp/FxChainRuntime.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -216,8 +217,8 @@ public:
             expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, 801, model)));
             output.clear();
             engine.process(output, midi, false);
-            expectWithinAbsoluteError(output.getSample(0, 63), 0.125f, 0.001f);
-            expectWithinAbsoluteError(output.getSample(1, 63), 0.125f, 0.001f);
+            expectWithinAbsoluteError(output.getSample(0, 63), 0.25f, 0.001f);
+            expectWithinAbsoluteError(output.getSample(1, 63), 0.25f, 0.001f);
         }
 
         beginTest("Snapshot pins the immutable sample, maps notes, and rejects stale identity");
@@ -666,12 +667,12 @@ public:
         beginTest("Voice pool is bounded and repeated notes are deterministic");
         {
             SliceEngine model;
-            auto sample = makeSample(4096);
-            expect(model.setSample(506, 4096));
+            auto sample = makeSample(32768, 1, 0.01f);
+            expect(model.setSample(506, 32768));
             const auto first = model.slices().front().id;
             expect(model.deleteSlice(first));
             for (int i = 0; i < 17; ++i)
-                expect(model.createSlice(i * 128, (i + 1) * 128).has_value());
+                expect(model.createSlice(i * 1024, (i + 1) * 1024).has_value());
             auto snapshot = SlicePlaybackSnapshot::create(sample, 506, model);
             expect(snapshot != nullptr);
             if (snapshot != nullptr)
@@ -680,13 +681,26 @@ public:
                 engine.prepare(48000.0);
                 expect(engine.publishSnapshot(std::move(snapshot)));
                 juce::MidiBuffer midi;
-                for (int note = 61; note < 78; ++note)
-                    midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(127)), 0);
                 juce::AudioBuffer<float> output(2, 32);
-                output.clear();
-                engine.process(output, midi, false);
+                for (int note = 61; note < 78; ++note)
+                {
+                    midi.clear();
+                    midi.addEvent(juce::MidiMessage::noteOn(1, note,
+                        static_cast<juce::uint8>(127)), 0);
+                    output.clear();
+                    engine.process(output, midi, false);
+                }
                 expect(engine.activeVoiceCount() == SlicePlaybackEngine::maximumVoices);
-                expect(output.getMagnitude(0, 0, output.getNumSamples()) <= 0.26f);
+                expect(!engine.activeMidiNotes()[61], "The oldest voice should be stolen first.");
+                expect(engine.activeMidiNotes()[77], "The most recent Note On should remain active.");
+                const auto peak = output.getMagnitude(0, 0, output.getNumSamples());
+                expect(std::isfinite(peak) && peak < 1.0f);
+                juce::MidiBuffer noteOffForStolenVoice;
+                noteOffForStolenVoice.addEvent(juce::MidiMessage::noteOff(1, 61), 0);
+                output.clear();
+                engine.process(output, noteOffForStolenVoice, false);
+                expect(engine.activeVoiceCount() == SlicePlaybackEngine::maximumVoices);
+                expect(engine.activeMidiNotes()[77], "Note Off for the stolen key must not affect a surviving voice.");
             }
         }
 
@@ -737,6 +751,368 @@ public:
             expect(everyRequestAccepted);
             expect(audioThreadOkay.load(std::memory_order_relaxed));
             expect(engine.activeVoiceCount() == 0);
+        }
+
+        beginTest("Independent Basic and Advanced revisions can switch playback snapshots");
+        {
+            constexpr std::uint64_t sampleId = 516;
+            const auto sample = makeSample(4096, 1, 0.25f);
+            SliceEngine basic;
+            SliceEngine advanced;
+            expect(basic.setSample(sampleId, 4096));
+            expect(advanced.setSample(sampleId, 4096));
+            for (const auto& slice : basic.slices())
+            {
+                auto parameters = slice.parameters;
+                parameters.envelope = { 0.0f, 0.0f, 1.0f, 0.0f };
+                (void) basic.setParameters(slice.id, parameters);
+            }
+            for (const auto& slice : advanced.slices())
+            {
+                auto parameters = slice.parameters;
+                parameters.envelope = { 0.0f, 0.0f, 1.0f, 0.0f };
+                (void) advanced.setParameters(slice.id, parameters);
+            }
+            for (int i = 0; i < 4; ++i)
+                expect(basic.createSlice(i * 512, (i + 1) * 512).has_value());
+            expect(basic.revision() > advanced.revision());
+            expect(advanced.setMidiNote(advanced.slices().front().id, 62));
+
+            SlicePlaybackEngine engine;
+            engine.prepare(48000.0);
+            engine.setCurrentSampleId(sampleId);
+            expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, sampleId, basic,
+                nullptr, 48000.0, nullptr, 0, SlicePlaybackSnapshot::RevisionDomain::basic)));
+            juce::AudioBuffer<float> output(2, 1024);
+            juce::MidiBuffer noMidi;
+            output.clear();
+            engine.process(output, noMidi, false);
+            expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, sampleId, advanced,
+                nullptr, 48000.0, nullptr, 0, SlicePlaybackSnapshot::RevisionDomain::advanced)));
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            engine.process(output, midi, false);
+            expect(output.getMagnitude(0, 0, output.getNumSamples()) == 0.0f);
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::noteOn(1, 62, static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            engine.process(output, midi, false);
+            expect(output.getMagnitude(0, 0, output.getNumSamples()) > 0.1f);
+
+            engine.stopVoices();
+            output.clear();
+            engine.process(output, noMidi, false);
+            expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, sampleId, basic,
+                nullptr, 48000.0, nullptr, 0, SlicePlaybackSnapshot::RevisionDomain::basic)));
+            output.clear();
+            engine.process(output, noMidi, false);
+            juce::MidiBuffer basicNote;
+            basicNote.addEvent(juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            engine.process(output, basicNote, false);
+            expect(output.getMagnitude(0, 0, output.getNumSamples()) > 0.1f);
+        }
+
+        beginTest("Polyphonic voices sum without per-voice attenuation");
+        {
+            constexpr std::uint64_t sampleId = 517;
+            constexpr int frames = 4096;
+            const auto render = [=](int simultaneousVoices)
+            {
+                SliceEngine model;
+                model.setSample(sampleId, frames);
+                const auto initialId = model.slices().front().id;
+                (void) model.deleteSlice(initialId);
+                const auto renderedVoices = simultaneousVoices;
+                for (int index = 0; index < renderedVoices; ++index)
+                {
+                    constexpr int regionLength = 256;
+                    const auto id = model.createSlice(index * regionLength, (index + 1) * regionLength);
+                    if (!id) continue;
+                    auto params = model.find(*id)->parameters;
+                    params.envelope = { 0.0f, 0.0f, 1.0f, 0.0f };
+                    (void) model.setParameters(*id, params);
+                    if (model.find(*id)->midiNote != 60)
+                        (void) model.setMidiNote(*id, 60);
+                }
+                auto snapshot = SlicePlaybackSnapshot::create(
+                    makeSample(frames, 1, 0.025f), sampleId, model);
+                SlicePlaybackEngine engine;
+                engine.prepare(48000.0);
+                engine.setCurrentSampleId(sampleId);
+                (void) engine.publishSnapshot(std::move(snapshot));
+                juce::AudioBuffer<float> output(2, 128);
+                output.clear();
+                juce::MidiBuffer midi;
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60,
+                    static_cast<juce::uint8>(127)), 0);
+                engine.process(output, midi, false);
+                return output.getSample(0, 127);
+            };
+            const auto one = render(1);
+            const auto two = render(2);
+            const auto four = render(4);
+            const auto eight = render(8);
+            const auto sixteen = render(16);
+            expect(one > 0.0f);
+            expectWithinAbsoluteError(two / one, 2.0f, 0.02f);
+            expectWithinAbsoluteError(four / one, 4.0f, 0.04f);
+            expectWithinAbsoluteError(eight / one, 8.0f, 0.08f);
+            expectWithinAbsoluteError(sixteen / one, 16.0f, 0.16f);
+            expect(std::isfinite(sixteen) && sixteen < 1.0f);
+        }
+
+        beginTest("Basic Gate envelope starts immediately and stops only its matching note trigger");
+        {
+            constexpr std::uint64_t sampleId = 518;
+            const auto sample = makeSample(4096, 1, 0.25f);
+            SliceEngine model;
+            expect(model.setSample(sampleId, 4096));
+            auto parameters = model.slices().front().parameters;
+            parameters.envelope = { 0.05f, 0.2f, 0.35f, 0.5f };
+            expect(model.setParameters(model.slices().front().id, parameters));
+            const ADSRParameters gate { 0.0f, 0.0f, 1.0f, 0.0f };
+            SlicePlaybackEngine engine;
+            engine.prepare(48000.0);
+            engine.setCurrentSampleId(sampleId);
+            expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, sampleId, model,
+                nullptr, 48000.0, nullptr, 0, SlicePlaybackSnapshot::RevisionDomain::shared, gate)));
+            juce::AudioBuffer<float> output(2, 64);
+            juce::MidiBuffer noteOn;
+            noteOn.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            engine.process(output, noteOn, false);
+            expect(output.getSample(0, 0) > 0.15f);
+            expect(output.getSample(0, 63) > 0.15f);
+
+            juce::MidiBuffer noteOff;
+            noteOff.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            output.clear();
+            engine.process(output, noteOff, false);
+            expect(output.getMagnitude(0, 0, output.getNumSamples()) == 0.0f);
+            expect(engine.activeVoiceCount() == 0);
+        }
+
+        beginTest("Repeated same-key note-off releases the newest trigger, isolated by MIDI channel");
+        {
+            constexpr std::uint64_t sampleId = 519;
+            const auto sample = makeSample(4096, 1, 0.1f);
+            SliceEngine model;
+            expect(model.setSample(sampleId, 4096));
+            auto parameters = model.slices().front().parameters;
+            parameters.envelope = { 0.0f, 0.0f, 1.0f, 0.0f };
+            expect(model.setParameters(model.slices().front().id, parameters));
+            SlicePlaybackEngine engine;
+            engine.prepare(48000.0);
+            engine.setCurrentSampleId(sampleId);
+            expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, sampleId, model)));
+            juce::AudioBuffer<float> output(2, 16);
+            juce::MidiBuffer events;
+            events.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(127)), 0);
+            events.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(127)), 2);
+            events.addEvent(juce::MidiMessage::noteOff(2, 60), 4);
+            output.clear();
+            engine.process(output, events, false);
+            expect(engine.activeVoiceCount() == 2);
+            juce::MidiBuffer releaseOne;
+            releaseOne.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            output.clear();
+            engine.process(output, releaseOne, false);
+            expect(engine.activeVoiceCount() == 1);
+            expect(engine.activeMidiNotes()[60]);
+            juce::MidiBuffer releaseLast;
+            releaseLast.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            output.clear();
+            engine.process(output, releaseLast, false);
+            expect(engine.activeVoiceCount() == 0);
+            expect(!engine.activeMidiNotes()[60]);
+        }
+
+        beginTest("Basic Gate Note Off stops its source voice while global Delay tails continue");
+        {
+            constexpr std::uint64_t sampleId = 518;
+            constexpr int blockSize = 64;
+            const auto sample = makeSample(8192, 1, 0.4f);
+            SliceEngine model;
+            expect(model.setSample(sampleId, sample->audio().getNumSamples()));
+            const auto originalId = model.slices().front().id;
+            const auto secondId = model.createSlice(4096, 8192);
+            expect(secondId.has_value());
+            if (!secondId) return;
+            expect(model.setMidiNote(*secondId, 62));
+            for (const auto& slice : model.slices())
+            {
+                auto parameters = slice.parameters;
+                parameters.envelope = { 0.0f, 0.0f, 1.0f, 0.0f };
+                (void) model.setParameters(slice.id, parameters);
+            }
+            expect(model.find(originalId) != nullptr);
+
+            fx::ChainState delayChain;
+            delayChain.presetId = "gate-delay-tail-test";
+            fx::Node delay;
+            delay.nodeId = "delay";
+            delay.effectType = "Delay";
+            delay.scope = fx::Scope::global;
+            delay.enabled = true;
+            delay.mix = 1.0;
+            const auto* delaySpec = fx::findEffect("Delay");
+            expect(delaySpec != nullptr);
+            if (delaySpec == nullptr) return;
+            for (const auto& parameter : delaySpec->parameters)
+            {
+                auto value = parameter.defaultValue;
+                if (parameter.id == "timeMs") value = 10.0;
+                if (parameter.id == "feedback") value = 0.5;
+                if (parameter.id == "width") value = 0.0;
+                if (parameter.id == "mix") value = 1.0;
+                delay.parameters.push_back({ parameter.id, value });
+            }
+            delayChain.nodes.push_back(std::move(delay));
+            std::string fxError;
+            fx::dsp::FxChainRuntime globalFx;
+            expect(globalFx.prepare(48000.0, 2, blockSize));
+            auto preparedFx = fx::dsp::FxChainRuntime::prepareSnapshot(
+                delayChain, 48000.0, 2, blockSize, 1, fxError);
+            expect(preparedFx != nullptr, juce::String::fromUTF8(fxError.c_str()));
+            if (preparedFx == nullptr) return;
+            expect(globalFx.publish(std::move(preparedFx)));
+
+            SlicePlaybackEngine playback;
+            playback.prepare(48000.0);
+            playback.setCurrentSampleId(sampleId);
+            auto snapshot = SlicePlaybackSnapshot::create(sample, sampleId, model,
+                nullptr, 48000.0, nullptr, 0,
+                SlicePlaybackSnapshot::RevisionDomain::basic,
+                ADSRParameters { 0.0f, 0.0f, 1.0f, 0.0f });
+            expect(snapshot != nullptr);
+            expect(playback.publishSnapshot(std::move(snapshot)));
+
+            juce::AudioBuffer<float> output(2, blockSize);
+            juce::AudioBuffer<float> source(2, blockSize);
+            juce::MidiBuffer midi;
+            for (int i = 0; i < 12; ++i)
+            {
+                output.clear(); midi.clear();
+                globalFx.process(output, {});
+            }
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60,
+                static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            playback.process(output, midi, false);
+            source.makeCopyOf(output);
+            globalFx.process(output, {});
+            expect(source.getMagnitude(0, 0, blockSize) > 0.1f);
+
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            output.clear();
+            playback.process(output, midi, false);
+            source.makeCopyOf(output);
+            globalFx.process(output, {});
+            expect(source.getMagnitude(0, 0, blockSize) == 0.0f);
+            expect(playback.activeVoiceCount() == 0);
+
+            float delayedTailPeak = 0.0f;
+            for (int i = 0; i < 6; ++i)
+            {
+                output.clear(); midi.clear();
+                playback.process(output, midi, false);
+                source.makeCopyOf(output);
+                globalFx.process(output, {});
+                expect(source.getMagnitude(0, 0, blockSize) == 0.0f);
+                delayedTailPeak = juce::jmax(delayedTailPeak,
+                    output.getMagnitude(0, 0, blockSize));
+            }
+            expect(delayedTailPeak > 0.05f,
+                "A dry source voice must stop while its already-fed global Delay still repeats.");
+
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::noteOn(1, 62,
+                static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            playback.process(output, midi, false);
+            source.makeCopyOf(output);
+            globalFx.process(output, {});
+            expect(source.getMagnitude(0, 0, blockSize) > 0.1f);
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            output.clear();
+            playback.process(output, midi, false);
+            source.makeCopyOf(output);
+            expect(source.getMagnitude(0, 0, blockSize) > 0.1f,
+                "Note Off for the previous voice must not terminate a different slice voice.");
+            globalFx.process(output, {});
+            expect(std::isfinite(output.getMagnitude(0, 0, blockSize)));
+            globalFx.reclaimRetired();
+            playback.stopVoices();
+            playback.reclaimRetired();
+
+            fx::ChainState spaceChain;
+            spaceChain.presetId = "gate-space-tail-test";
+            fx::Node space;
+            space.nodeId = "space";
+            space.effectType = "Space";
+            space.scope = fx::Scope::global;
+            space.enabled = true;
+            space.mix = 1.0;
+            const auto* spaceSpec = fx::findEffect("Space");
+            expect(spaceSpec != nullptr);
+            if (spaceSpec == nullptr) return;
+            for (const auto& parameter : spaceSpec->parameters)
+            {
+                auto value = parameter.defaultValue;
+                if (parameter.id == "decaySec") value = 2.0;
+                if (parameter.id == "preDelayMs") value = 0.0;
+                if (parameter.id == "mix") value = 1.0;
+                space.parameters.push_back({ parameter.id, value });
+            }
+            spaceChain.nodes.push_back(std::move(space));
+            fx::dsp::FxChainRuntime globalSpaceFx;
+            expect(globalSpaceFx.prepare(48000.0, 2, blockSize));
+            auto preparedSpace = fx::dsp::FxChainRuntime::prepareSnapshot(
+                spaceChain, 48000.0, 2, blockSize, 1, fxError);
+            expect(preparedSpace != nullptr, juce::String::fromUTF8(fxError.c_str()));
+            if (preparedSpace == nullptr) return;
+            expect(globalSpaceFx.publish(std::move(preparedSpace)));
+
+            SlicePlaybackEngine spacePlayback;
+            spacePlayback.prepare(48000.0);
+            spacePlayback.setCurrentSampleId(sampleId);
+            auto spacePlaybackSnapshot = SlicePlaybackSnapshot::create(sample, sampleId, model,
+                nullptr, 48000.0, nullptr, 0,
+                SlicePlaybackSnapshot::RevisionDomain::basic,
+                ADSRParameters { 0.0f, 0.0f, 1.0f, 0.0f });
+            expect(spacePlayback.publishSnapshot(std::move(spacePlaybackSnapshot)));
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60,
+                static_cast<juce::uint8>(127)), 0);
+            output.clear();
+            spacePlayback.process(output, midi, false);
+            expect(output.getMagnitude(0, 0, blockSize) > 0.1f);
+            globalSpaceFx.process(output, {});
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            output.clear();
+            spacePlayback.process(output, midi, false);
+            expect(output.getMagnitude(0, 0, blockSize) == 0.0f);
+            globalSpaceFx.process(output, {});
+            float spaceTailPeak = 0.0f;
+            for (int i = 0; i < 32; ++i)
+            {
+                output.clear(); midi.clear();
+                spacePlayback.process(output, midi, false);
+                expect(output.getMagnitude(0, 0, blockSize) == 0.0f);
+                globalSpaceFx.process(output, {});
+                spaceTailPeak = juce::jmax(spaceTailPeak,
+                    output.getMagnitude(0, 0, blockSize));
+            }
+            expect(spaceTailPeak > 1.0e-5f,
+                "A Gate Note Off must stop the source while the global Space reverb tail continues.");
+            globalSpaceFx.reclaimRetired();
+            spacePlayback.stopVoices();
+            spacePlayback.reclaimRetired();
         }
 
         beginTest("Retirement queue backpressure retains the newest mapping without freeing on audio thread");

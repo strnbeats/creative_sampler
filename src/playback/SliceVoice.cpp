@@ -21,7 +21,8 @@ void SliceVoice::reset() noexcept
 
 bool SliceVoice::start(const SlicePlaybackSnapshot* snapshot, std::size_t regionIndex,
                        int midiNote, int velocity, double outputSampleRate,
-                       std::uint64_t startFrame, std::size_t voiceSlot) noexcept
+                       std::uint64_t startFrame, std::size_t voiceSlot,
+                       int midiChannel, std::uint64_t triggerId) noexcept
 {
     if (snapshot == nullptr || regionIndex >= snapshot->regions().size()
         || midiNote < 0 || midiNote > 127 || velocity <= 0 || velocity > 127
@@ -38,7 +39,9 @@ bool SliceVoice::start(const SlicePlaybackSnapshot* snapshot, std::size_t region
     if (envelope.preparedSampleRate() <= 0.0
         || std::abs(outputRate - outputSampleRate) > 0.001)
         prepare(outputSampleRate);
-    if (!envelope.setParameters(region.parameters.envelope))
+    const auto& envelopeParameters = snapshot->voiceEnvelope().has_value()
+        ? *snapshot->voiceEnvelope() : region.parameters.envelope;
+    if (!envelope.setParameters(envelopeParameters))
         return false;
 
     const auto semitones = juce::jlimit(-48.0, 48.0,
@@ -60,6 +63,8 @@ bool SliceVoice::start(const SlicePlaybackSnapshot* snapshot, std::size_t region
     velocityGain = static_cast<float>(velocity) / 127.0f;
     sliceVolume = region.parameters.volume;
     voiceMidiNote = midiNote;
+    voiceMidiChannel = midiChannel;
+    voiceTriggerId = triggerId;
     voiceStartFrame = startFrame;
     active = true;
     sliceEndReleaseStarted = false;
@@ -113,7 +118,10 @@ bool SliceVoice::renderFrame(float& left, float& right) noexcept
         return false;
     }
     const auto endSafetyFrames = std::max(1.0, outputRate * 0.005);
-    const auto beginSliceEndRelease = !sliceEndReleaseStarted && remaining <= endSafetyFrames;
+    const auto gateBasicVoice = sourceSnapshot->voiceEnvelope().has_value()
+        && sourceSnapshot->voiceEnvelope()->releaseSeconds == 0.0f;
+    const auto beginSliceEndRelease = !gateBasicVoice && !sliceEndReleaseStarted
+        && remaining <= endSafetyFrames;
 
     const auto* first = audio.getReadPointer(0);
     const auto firstValue = resampler.interpolateRange(first, audio.getNumSamples(),

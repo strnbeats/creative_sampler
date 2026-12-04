@@ -23,6 +23,7 @@ test('workspace selection, FX controls and slice edits use the production typed 
   globalThis.window = { __JUCE__: { initialisationData: { __juce__functions: [
     'setUiV2WorkspaceMode', 'setUiV2FxParameter', 'applyUiV2FxPreset',
     'setUiV2FactoryPreset', 'setUiV2FactoryMacro', 'editUiV2Slices',
+    'setUiV2BasicEnvelope', 'playUiV2SliceNote',
   ] }, backend }, setTimeout, clearTimeout };
 
   await nativeBridge.setWorkspaceMode('advanced');
@@ -31,10 +32,13 @@ test('workspace selection, FX controls and slice edits use the production typed 
   await nativeBridge.setFactoryPreset('glass-vocal');
   await nativeBridge.setFactoryMacro(4, 0.73);
   await nativeBridge.editSlices({ sampleId: '44', revision: '9', sliceId: '18', action: 'moveEnd', frame: 23000 });
+  await nativeBridge.setBasicEnvelope('release', 0);
+  await nativeBridge.playSliceNote(64, 100, 'on');
+  await nativeBridge.playSliceNote(64, 100, 'off');
   assert.deepEqual(calls.map(call => call.name), [
     'setUiV2WorkspaceMode',
     'setUiV2FxParameter', 'applyUiV2FxPreset', 'setUiV2FactoryPreset',
-    'setUiV2FactoryMacro', 'editUiV2Slices',
+    'setUiV2FactoryMacro', 'editUiV2Slices', 'setUiV2BasicEnvelope', 'playUiV2SliceNote', 'playUiV2SliceNote',
   ]);
   for (const call of calls) {
     assert.equal(call.params[0].protocolVersion, protocolVersion);
@@ -49,5 +53,10 @@ test('workspace selection, FX controls and slice edits use the production typed 
   assert.equal(calls[4].params[0].value, 0.73);
   assert.equal(calls[5].params[0].action, 'moveEnd');
   assert.equal(calls[5].params[0].frame, 23000);
+  assert.equal(calls[6].params[0].parameter, 'release');
+  assert.equal(calls[6].params[0].value, 0);
+  assert.equal(calls[7].params[0].note, 64);
+  assert.equal(calls[7].params[0].action, 'on');
+  assert.equal(calls[8].params[0].action, 'off');
   delete globalThis.window;
 });

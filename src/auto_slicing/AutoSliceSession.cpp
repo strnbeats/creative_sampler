@@ -29,7 +29,9 @@ bool AutoSliceSession::applyToModel(const Ticket& ticket, const Source& expected
                                     SampleHandle sample, SliceEngine& engine,
                                     SlicePlaybackEngine* activePlayback,
                                     const fx::ChainState* sliceFx, double outputSampleRate,
-                                    std::uint64_t sliceFxRevision)
+                                    std::uint64_t sliceFxRevision,
+                                    SlicePlaybackSnapshot::RevisionDomain revisionDomain,
+                                    std::optional<ADSRParameters> voiceEnvelope)
 {
     if (!latest || *latest != ticket || expected != ticket.source
         || engine.revision() != ticket.sliceRevision || engine.sampleId() != expected.sampleId
@@ -52,7 +54,8 @@ bool AutoSliceSession::applyToModel(const Ticket& ticket, const Source& expected
         {
             auto snapshot = SlicePlaybackSnapshot::create(std::move(sample), expected.sampleId,
                                                           staged, sliceFx, outputSampleRate,
-                                                          nullptr, sliceFxRevision);
+                                                          nullptr, sliceFxRevision, revisionDomain,
+                                                          voiceEnvelope);
             if (!activePlayback->publishSnapshot(std::move(snapshot)))
                 return false;
         }

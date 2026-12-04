@@ -143,6 +143,20 @@ export const nativeBridge = {
     });
     return unwrap('setUiV2FactoryMacro', id, ack);
   },
+  async setBasicEnvelope(parameter: 'attack' | 'decay' | 'sustain' | 'release', value: number): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('setUiV2BasicEnvelope', {
+      protocolVersion, requestId: id, parameter, value,
+    });
+    return unwrap('setUiV2BasicEnvelope', id, ack);
+  },
+  async playSliceNote(note: number, velocity: number, action: 'on' | 'off'): Promise<NativeSnapshot> {
+    const id = requestId();
+    const ack = await invoke<CommandAck<NativeSnapshot>>('playUiV2SliceNote', {
+      protocolVersion, requestId: id, note, velocity, action,
+    });
+    return unwrap('playUiV2SliceNote', id, ack);
+  },
   async editSlices(command: Omit<SliceEditRequest, 'protocolVersion' | 'requestId'>): Promise<NativeSnapshot> {
     const id = requestId();
     const payload: SliceEditRequest = { protocolVersion, requestId: id, ...command };

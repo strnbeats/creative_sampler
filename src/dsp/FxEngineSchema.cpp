@@ -1,7 +1,9 @@
 #include "FxEngineSchema.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -62,6 +64,26 @@ const ParameterSpec* findParameter(const EffectSpec& effect, const std::string& 
     return it == effect.parameters.end() ? nullptr : &*it;
 }
 
+bool readNumericProperty(const juce::var& value, double& result)
+{
+    if (value.isInt() || value.isInt64() || value.isDouble())
+    {
+        result = static_cast<double>(value);
+        return std::isfinite(result);
+    }
+    if (!value.isString()) return false;
+
+    const auto text = value.toString().trim().toStdString();
+    if (text.empty()) return false;
+    char* end = nullptr;
+    const auto parsed = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || !std::isfinite(parsed)) return false;
+    while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (*end != '\0') return false;
+    result = parsed;
+    return true;
+}
+
 bool readNormalizedParameter(const juce::ValueTree& state, const juce::String& id, double fallback,
                              double& value)
 {
@@ -72,10 +94,39 @@ bool readNormalizedParameter(const juce::ValueTree& state, const juce::String& i
         return true;
     }
     const auto raw = parameter.getProperty("value");
-    if (!raw.isDouble() && !raw.isInt())
+    return readNumericProperty(raw, value) && value >= 0.0 && value <= 1.0;
+}
+
+bool readBooleanProperty(const juce::var& value, bool& result)
+{
+    if (value.isBool())
+    {
+        result = static_cast<bool>(value);
+        return true;
+    }
+    if (value.isInt() || value.isInt64() || value.isDouble())
+    {
+        const auto numeric = static_cast<double>(value);
+        if (numeric == 0.0 || numeric == 1.0)
+        {
+            result = numeric == 1.0;
+            return true;
+        }
         return false;
-    value = static_cast<double>(raw);
-    return std::isfinite(value) && value >= 0.0 && value <= 1.0;
+    }
+
+    const auto text = value.toString().trim().toLowerCase();
+    if (text == "true" || text == "1")
+    {
+        result = true;
+        return true;
+    }
+    if (text == "false" || text == "0")
+    {
+        result = false;
+        return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -236,21 +287,21 @@ bool fromValueTree(const juce::ValueTree& tree, ChainState& result, Validation& 
         else if (scope == "slice") node.scope = Scope::slice;
         else return malformed("Node scope is missing or unknown.");
         const auto enabled = nodeTree.getProperty("enabled");
-        if (!enabled.isBool()) return malformed("Node enabled field must be boolean.");
-        node.enabled = static_cast<bool>(enabled);
+        if (!readBooleanProperty(enabled, node.enabled))
+            return malformed("Node enabled field must be boolean.");
         const auto mix = nodeTree.getProperty("mix");
-        if (!mix.isDouble() && !mix.isInt()) return malformed("Node mix must be numeric.");
-        node.mix = static_cast<double>(mix);
+        if (!readNumericProperty(mix, node.mix)) return malformed("Node mix must be numeric.");
         for (int parameterIndex = 0; parameterIndex < nodeTree.getNumChildren(); ++parameterIndex)
         {
             const auto parameterTree = nodeTree.getChild(parameterIndex);
             if (!parameterTree.hasType("PARAMETER"))
                 return malformed("Node may contain only PARAMETER children.");
             const auto value = parameterTree.getProperty("value");
-            if (!value.isDouble() && !value.isInt())
+            double parsedValue = 0.0;
+            if (!readNumericProperty(value, parsedValue))
                 return malformed("Parameter value must be numeric.");
             node.parameters.push_back({ parameterTree.getProperty("id").toString().toStdString(),
-                                        static_cast<double>(value) });
+                                        parsedValue });
         }
         parsed.nodes.push_back(std::move(node));
     }

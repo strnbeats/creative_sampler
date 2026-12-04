@@ -69,7 +69,7 @@ export function FactoryFxPanel({ factory, acceptSnapshot, refresh }: {
     {factory.error && <p className="factory-fx-error" role="alert">Preset was not applied: {factory.error}</p>}
     {error && <p className="factory-fx-error" role="alert">Control change was not applied: {error}</p>}
 
-    {macros ? <div className="organic-macro-bank" aria-label="Six preset macro controls">
+    {factory.macrosEnabled && macros ? <div className="organic-macro-bank" aria-label="Six preset macro controls">
       {macros.map((macro, slot) => {
         const percent = Math.round((pendingValues[slot] ?? macro.value) * 100);
         return <OrganicMacroDial key={`${factory.presetId}-${factory.revision}-${slot}`}
@@ -78,9 +78,11 @@ export function FactoryFxPanel({ factory, acceptSnapshot, refresh }: {
           disabled={busy} onChange={next => changeMacro(slot, next)} />;
       })}
     </div> : <div className="factory-legacy-notice" role="status">
-      <p>The current project is using Legacy Basic processing.</p>
-      <p>Choose a factory preset to enable its six DSP macros.</p>
-      <button type="button" onClick={() => browser.current?.setAttribute('open', '')}>Browse factory presets</button>
+      {factory.presetId === 'initial'
+        ? <p>Initial is a true dry bypass. No FX modules are active.</p>
+        : <><p>The current project is using Legacy Basic processing.</p>
+          <p>Choose a factory preset to enable its six DSP macros.</p>
+          <button type="button" onClick={() => browser.current?.setAttribute('open', '')}>Browse factory presets</button></>}
     </div>}
     <p className="factory-fx-footnote">Drag vertically · Shift for fine control · Enter or double-click resets a macro</p>
   </section>;

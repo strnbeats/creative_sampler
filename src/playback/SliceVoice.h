@@ -13,7 +13,8 @@ public:
     void prepare(double outputSampleRate) noexcept;
     bool start(const SlicePlaybackSnapshot* snapshot, std::size_t regionIndex,
                int midiNote, int velocity, double outputSampleRate,
-               std::uint64_t startFrame, std::size_t voiceSlot = 0) noexcept;
+               std::uint64_t startFrame, std::size_t voiceSlot = 0,
+               int midiChannel = 1, std::uint64_t triggerId = 0) noexcept;
     void noteOff() noexcept;
     bool renderFrame(float& left, float& right) noexcept;
 
@@ -23,6 +24,8 @@ public:
         return active && sourceSnapshot == snapshot;
     }
     int assignedNote() const noexcept { return voiceMidiNote; }
+    int assignedChannel() const noexcept { return voiceMidiChannel; }
+    std::uint64_t triggerId() const noexcept { return voiceTriggerId; }
     std::uint64_t startFrame() const noexcept { return voiceStartFrame; }
     void reset() noexcept;
 
@@ -38,6 +41,8 @@ private:
     float leftPanGain = 1.0f;
     float rightPanGain = 1.0f;
     int voiceMidiNote = -1;
+    int voiceMidiChannel = 0;
+    std::uint64_t voiceTriggerId = 0;
     std::uint64_t voiceStartFrame = 0;
     bool active = false;
     bool sliceEndReleaseStarted = false;

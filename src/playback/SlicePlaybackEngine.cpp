@@ -37,6 +37,8 @@ void SlicePlaybackEngine::prepare(double sampleRate) noexcept
     volumeSmoother.setCurrentAndTargetValue(requestedVolume.load(std::memory_order_relaxed));
     stopRequested.store(false, std::memory_order_relaxed);
     lastPublishedVoiceCount.store(0, std::memory_order_relaxed);
+    for (auto& note : activeNotes)
+        note.store(false, std::memory_order_relaxed);
 }
 
 void SlicePlaybackEngine::setCurrentSampleId(std::uint64_t sampleId) noexcept
@@ -44,6 +46,7 @@ void SlicePlaybackEngine::setCurrentSampleId(std::uint64_t sampleId) noexcept
     requestedSampleId.store(sampleId, std::memory_order_release);
     requestedRevision.store(0, std::memory_order_release);
     requestedFxRevision.store(0, std::memory_order_release);
+    requestedRevisionDomain.store(0, std::memory_order_release);
 }
 
 bool SlicePlaybackEngine::publishSnapshot(
@@ -59,15 +62,22 @@ bool SlicePlaybackEngine::publishSnapshot(
         const auto latestId = requestedSampleId.load(std::memory_order_acquire);
         const auto latestRevision = requestedRevision.load(std::memory_order_acquire);
         const auto latestFxRevision = requestedFxRevision.load(std::memory_order_acquire);
+        const auto latestDomain = requestedRevisionDomain.load(std::memory_order_acquire);
         if ((latestId != 0 && snapshot->sampleId() != latestId)
-            || (snapshot->sampleId() == latestId && snapshot->revision() < latestRevision)
-            || (snapshot->sampleId() == latestId && snapshot->revision() == latestRevision
+            || (snapshot->sampleId() == latestId
+                && static_cast<std::uint8_t>(snapshot->revisionDomain()) == latestDomain
+                && snapshot->revision() < latestRevision)
+            || (snapshot->sampleId() == latestId
+                && static_cast<std::uint8_t>(snapshot->revisionDomain()) == latestDomain
+                && snapshot->revision() == latestRevision
                 && snapshot->sliceFxRevision() < latestFxRevision))
             return false;
 
         requestedSampleId.store(snapshot->sampleId(), std::memory_order_release);
         requestedRevision.store(snapshot->revision(), std::memory_order_release);
         requestedFxRevision.store(snapshot->sliceFxRevision(), std::memory_order_release);
+        requestedRevisionDomain.store(static_cast<std::uint8_t>(snapshot->revisionDomain()),
+                                      std::memory_order_release);
         if (pendingSnapshot.compare_exchange_weak(expected, raw,
                 std::memory_order_acq_rel, std::memory_order_acquire))
         {
@@ -102,6 +112,19 @@ void SlicePlaybackEngine::process(juce::AudioBuffer<float>& output,
     serviceRetirement();
     installPendingSnapshot();
 
+    auto read = uiRead.load(std::memory_order_relaxed);
+    const auto write = uiWrite.load(std::memory_order_acquire);
+    while (read != write)
+    {
+        const auto event = uiEvents[read % uiEventCapacity];
+        if (event.noteOn)
+            startNote(event.note, event.velocity, 1);
+        else
+            releaseNote(event.note, 1);
+        ++read;
+    }
+    uiRead.store(read, std::memory_order_release);
+
     const auto frames = output.getNumSamples();
     int cursor = 0;
     for (const auto metadata : midi)
@@ -116,8 +139,18 @@ void SlicePlaybackEngine::process(juce::AudioBuffer<float>& output,
 
     std::size_t activeCount = 0;
     for (const auto& voice : voices)
+    {
         activeCount += voice.isActive() ? 1u : 0u;
+    }
     lastPublishedVoiceCount.store(activeCount, std::memory_order_relaxed);
+    for (std::size_t note = 0; note < activeNotes.size(); ++note)
+    {
+        const auto active = std::any_of(voices.begin(), voices.end(), [note](const auto& voice)
+        {
+            return voice.isActive() && voice.assignedNote() == static_cast<int>(note);
+        });
+        activeNotes[note].store(active, std::memory_order_relaxed);
+    }
 
     serviceRetirement();
     installPendingSnapshot();
@@ -132,6 +165,27 @@ void SlicePlaybackEngine::reclaimRetired() noexcept
 {
     while (auto* snapshot = retiredSnapshots.pop())
         delete snapshot;
+}
+
+bool SlicePlaybackEngine::queueUiNote(int midiNote, int velocity, bool noteOn) noexcept
+{
+    if (midiNote < 0 || midiNote > 127 || velocity < 0 || velocity > 127)
+        return false;
+    const auto write = uiWrite.load(std::memory_order_relaxed);
+    const auto read = uiRead.load(std::memory_order_acquire);
+    if (write - read >= uiEventCapacity)
+        return false;
+    uiEvents[write % uiEventCapacity] = { midiNote, velocity, noteOn };
+    uiWrite.store(write + 1, std::memory_order_release);
+    return true;
+}
+
+std::array<bool, 128> SlicePlaybackEngine::activeMidiNotes() const noexcept
+{
+    std::array<bool, 128> result {};
+    for (std::size_t note = 0; note < result.size(); ++note)
+        result[note] = activeNotes[note].load(std::memory_order_relaxed);
+    return result;
 }
 
 void SlicePlaybackEngine::acquirePendingSnapshot() noexcept
@@ -190,8 +244,10 @@ void SlicePlaybackEngine::installPendingSnapshot() noexcept
     const auto wantedId = requestedSampleId.load(std::memory_order_acquire);
     const auto wantedRevision = requestedRevision.load(std::memory_order_acquire);
     const auto wantedFxRevision = requestedFxRevision.load(std::memory_order_acquire);
+    const auto wantedDomain = requestedRevisionDomain.load(std::memory_order_acquire);
     if (pendingInstall->sampleId() != wantedId || pendingInstall->revision() != wantedRevision
-        || pendingInstall->sliceFxRevision() != wantedFxRevision)
+        || pendingInstall->sliceFxRevision() != wantedFxRevision
+        || static_cast<std::uint8_t>(pendingInstall->revisionDomain()) != wantedDomain)
     {
         if (retire(pendingInstall))
             pendingInstall = nullptr;
@@ -215,7 +271,6 @@ void SlicePlaybackEngine::renderRange(juce::AudioBuffer<float>& output, int star
         const auto smoothedVolume = volumeSmoother.getNextValue();
         float sumLeft = 0.0f;
         float sumRight = 0.0f;
-        std::size_t voiceLayers = 0;
         for (auto& voice : voices)
         {
             float left = 0.0f;
@@ -224,21 +279,20 @@ void SlicePlaybackEngine::renderRange(juce::AudioBuffer<float>& output, int star
             {
                 sumLeft += left;
                 sumRight += right;
-                ++voiceLayers;
             }
         }
 
-        if (voiceLayers == 0)
+        const auto voiceLayers = std::any_of(voices.begin(), voices.end(),
+            [](const auto& voice) { return voice.isActive(); });
+        if (!voiceLayers)
             continue;
-        const auto baseLayers = baseSampleWasPlaying ? 1u : 0u;
-        const auto scale = 1.0f / static_cast<float>(voiceLayers + baseLayers);
-        auto left = sumLeft * (scale * smoothedVolume);
-        auto right = sumRight * (scale * smoothedVolume);
-        if (baseLayers != 0)
+        auto left = sumLeft * smoothedVolume;
+        auto right = sumRight * smoothedVolume;
+        if (baseSampleWasPlaying)
         {
-            left += output.getSample(0, frame) * scale;
-            right += (output.getNumChannels() > 1 ? output.getSample(1, frame)
-                                                   : output.getSample(0, frame)) * scale;
+            left += output.getSample(0, frame);
+            right += output.getNumChannels() > 1 ? output.getSample(1, frame)
+                                                  : output.getSample(0, frame);
         }
         if (output.getNumChannels() == 1)
             output.setSample(0, frame, 0.5f * (left + right));
@@ -253,18 +307,21 @@ void SlicePlaybackEngine::renderRange(juce::AudioBuffer<float>& output, int star
 void SlicePlaybackEngine::dispatchMidi(const juce::MidiMessage& message) noexcept
 {
     if (message.isNoteOn())
-        startNote(message.getNoteNumber(), message.getVelocity());
+        startNote(message.getNoteNumber(), message.getVelocity(), message.getChannel());
     else if (message.isNoteOff())
-        releaseNote(message.getNoteNumber());
+        releaseNote(message.getNoteNumber(), message.getChannel());
 }
 
-void SlicePlaybackEngine::startNote(int note, int velocity) noexcept
+void SlicePlaybackEngine::startNote(int note, int velocity, int channel) noexcept
 {
     if (activeSnapshot == nullptr
         || activeSnapshot->sampleId() != requestedSampleId.load(std::memory_order_acquire)
-        || activeSnapshot->revision() != requestedRevision.load(std::memory_order_acquire))
+        || activeSnapshot->revision() != requestedRevision.load(std::memory_order_acquire)
+        || static_cast<std::uint8_t>(activeSnapshot->revisionDomain())
+            != requestedRevisionDomain.load(std::memory_order_acquire))
         return;
     const auto& regions = activeSnapshot->regionsForNote(note);
+    const auto eventTriggerId = ++triggerSerial;
     for (const auto regionIndex : regions)
     {
         std::size_t slot = maximumVoices;
@@ -285,14 +342,20 @@ void SlicePlaybackEngine::startNote(int note, int velocity) noexcept
         // Reuse the slot immediately: the old voice has no owning reference, and
         // its snapshot remains protected by the engine's active/held owners.
         (void) voices[slot].start(activeSnapshot, regionIndex, note, velocity,
-                                  outputRate, audioFrame, slot);
+                                  outputRate, audioFrame, slot, channel, eventTriggerId);
     }
 }
 
-void SlicePlaybackEngine::releaseNote(int note) noexcept
+void SlicePlaybackEngine::releaseNote(int note, int channel) noexcept
 {
+    std::uint64_t newestTrigger = 0;
     for (auto& voice : voices)
-        if (voice.isActive() && voice.assignedNote() == note)
+        if (voice.isActive() && voice.assignedNote() == note
+            && voice.assignedChannel() == channel)
+            newestTrigger = std::max(newestTrigger, voice.triggerId());
+    for (auto& voice : voices)
+        if (voice.isActive() && voice.assignedNote() == note
+            && voice.assignedChannel() == channel && voice.triggerId() == newestTrigger)
             voice.noteOff();
 }
 

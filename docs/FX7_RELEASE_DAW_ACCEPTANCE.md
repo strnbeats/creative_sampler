@@ -81,10 +81,16 @@ For every row below record **Pass / Fail / Not tested**, the observed result, co
 |---|---|---|---|
 | B1 | Load `mel-03.wav`; wait for analysis | Basic reports completion and displays the saved current Basic slice set; no editor waveform or boundary handles appear in Basic | Status screenshot, plugin/host log |
 | B2 | Play the sample and trigger first, middle, and last assigned slices by MIDI | Each note plays the corresponding current slice once; no stuck voice, duplicate trigger, or wrong boundary | Piano roll screenshot and short recording if wrong |
-| B3 | Select each of the ten factory presets in turn | Browser and accepted preset name update; exactly six macro controls show the active preset's labels and mappings | Screenshot of each selection or a screen recording |
+| B3 | Select each of the ten effect presets in turn | Browser and accepted preset name update; exactly six macro controls show the active preset's labels and mappings | Screenshot of each selection or a screen recording |
 | B4 | Move each macro, then automate one macro from a host automation clip | Displayed native-accepted value follows the edit/automation and the sound changes; no stale value after preset change | Automation lane, macro display, and short audio capture |
 | B5 | Save project, close FL Studio, reopen it | Selected factory preset and six macro values restore; Basic plan remains intact | Before/after project and screenshots |
 | B6 | Switch Basic → Advanced → Basic | Advanced begins with its independent one-whole-sample plan and allows manual boundary edits; returning to Basic preserves its auto plan and FX state | Screenshots of both plans before and after |
+| B7 | Play the first, middle and last occupied Slice Keyboard slots with mouse, computer keys and MIDI; also try an empty slot | Only notes present in the Basic plan trigger their actual mapped slices; active highlight follows mouse/computer/MIDI playback; empty slots stay silent | MIDI notes, slice plan, screen capture and short recording on mismatch |
+| B8 | Hold a Basic note, then release it; repeat with nonzero Attack/Decay/Sustain/Release and with the same MIDI note triggered twice | Default Gate starts immediately and stops the matching note at Note Off; configured envelope changes only that voice; repeated note release does not release the older trigger | Envelope values, MIDI event sequence, screen capture and audio capture |
+| B9 | Open Envelope, change all four controls, save project, close and reopen; use Reset to Gate | Values restore from host state and Reset returns to 0 ms / 0 ms / 100% / 0 ms | Before/after values and project file |
+| B10 | Select each of the ten effect presets, then select `Initial`; repeat Initial and switch back to an effect preset | Initial displays true dry bypass, disables factory macros, removes old FX tails after the transition and persists across project reopen; existing preset IDs/names remain unchanged | Preset names, state before/after, short audio capture if wet tail remains |
+| B11 | Set a mapped intensity control to zero (including Delay Feedback and any mapped Mix), then raise it again | Zero mapped wet/feedback intensity is exactly neutral for that mapping; increasing the control restores the effect; this does not imply the whole FX chain is bypassed | Macro label/value, preset, audio captures and parameter state |
+| B12 | Trigger two to sixteen overlapping slices with equal and different velocities and pan, then test repeated-note voice stealing | Each voice retains its own velocity/pan/envelope; summing does not attenuate existing voices; peak remains clean at the selected working levels and no stuck voices occur | MIDI clip, gain/pan settings, peak meter and audio capture |
 
 ### Conditional plan application and Advanced protection
 
@@ -104,12 +110,25 @@ The C.24 checklist describes the existing internal C++ request path for selectin
 |---|---|---|---|
 | S1 | Repeat Basic playback, Play/Stop, preset switches, and plan changes with `dru-04.wav`, `voc-01.wav`, and `water-bowl-12b.wav` | No hang, partial plan, unexpected playback cut/artifact, or new plug-in/DAW error; Water Bowl remains one slice | Exact steps, FL/plugin logs, screen recording and short capture for audible artifact |
 | S2 | Close and reopen the saved project once more | No crash; preset, macro, slices and MIDI behavior remain consistent | Project file and log excerpt |
+| S3 | While a note is active, switch Basic → Advanced → Basic repeatedly | Active playback remains safe, new notes use the newly active workspace's snapshot, both plans remain independent, and no UI error appears | Mode screenshots, MIDI event log/recording and plugin logs |
 
 Do not treat a screen appearance alone as sound-quality approval. This acceptance run checks implementation and integration; it does not replace a broader preset listening evaluation.
 
 ## Current acceptance status
 
-- **Automated:** Passed for the local macOS Release targets, 13 CTests, 97 Python tests, TypeScript strict check, 27 UI/bridge tests, and production WebView build.
+- **Automated:** See the dated FX-7.2.1 release validation report for the latest local results. The earlier FX-7 run counts below are historical and are superseded by that report.
 - **Host smoke test:** Not tested in this FX-7 pass. No compatible host application was present in the searched local application locations. The prior AudioPluginHost check reported no sample loaded and is not evidence of this release's sound path.
 - **FL Studio manual acceptance:** Waiting for a current Windows artifact and the user's FL Studio run.
 - **FX-7:** Incomplete. The current Windows build/artifact, actual VST3 host checks, automation/state recall, MIDI and manual Basic/Advanced acceptance remain open. C.24 also remains open until the user confirms the current VST3 in FL Studio.
+
+## FX-7.2 feedback acceptance additions
+
+The current local FX-7.2 source includes the Basic/Advanced revision-domain fix, additive voice mixing, per-trigger MIDI Note Off, the `Initial` true bypass, zero endpoints for mapped mix/feedback intensity controls, Slice Keyboard, and the Basic Gate Envelope. Local macOS Release targets, 13/13 CTest, 29/29 UI tests, TypeScript strict check and production WebView build passed. The local diff has not been published, so there is no Windows artifact containing these changes. The rows B7–B12 and S3 above are **Waiting for user** and must be run only with a Windows artifact built from the eventual FX-7.2 revision. Do not mark the earlier RC or macOS build as having passed these DAW checks.
+
+The rebuilt local macOS VST3 bundle contains an arm64 executable and generated `moduleinfo.json`. The bundled Steinberg SDK documents this file as JSON5-compatible, and its `ModuleInfoLib` parser accepts the fresh metadata. The earlier strict RFC JSON parse failure was a parser mismatch. `codesign --verify --deep --strict` also passes for the local ad-hoc signature. These checks are not a full VST3 binary validator and do not validate the Windows bundle; see the FX-7.2.1 report for exact paths and results.
+
+Specific observations to record during that run:
+
+- Confirm whether phase-aligned layering clips at the chosen output level; the engine now sums voices without automatic per-voice attenuation.
+- Confirm that a Basic envelope Note Off stops its source voice while global Delay/Space tails continue. Offline coverage now verifies this combined source-voice/global-tail path; real host behavior still needs confirmation.
+- Verify envelope parameter save/restore and host automation in a real project session.

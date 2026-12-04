@@ -203,6 +203,49 @@ public:
             expect(fx::dsp::FxChainSnapshot::liveSnapshotCountForTests() < before + 1);
         }
 
+        beginTest("Switching an active delay to Initial bypass removes the old FX tail");
+        {
+            fx::ChainState delayState;
+            delayState.presetId = "tail-test";
+            delayState.nodes.push_back(makeNode("delay", "Delay", {
+                { "timeMs", 80.0 }, { "feedback", 0.85 }, { "toneHz", 12000.0 },
+                { "stereoMode", 0.0 }, { "width", 0.0 }, { "mix", 1.0 } }));
+            fx::ChainState initialState;
+            initialState.presetId = "initial";
+            juce::String error;
+            fx::dsp::FxChainRuntime runtime;
+            expect(runtime.prepare(48000.0, 2, 64));
+            expect(runtime.publish(snapshot(delayState, 48000.0, 2, 64, 1, error)));
+            juce::AudioBuffer<float> block(2, 64);
+            block.clear();
+            block.setSample(0, 0, 0.8f);
+            block.setSample(1, 0, 0.8f);
+            runtime.process(block, {});
+            bool delayTailObserved = false;
+            for (int i = 0; i < 80; ++i)
+            {
+                block.clear();
+                runtime.process(block, {});
+                delayTailObserved = delayTailObserved || block.getMagnitude(0, 0, 64) > 1.0e-5f;
+            }
+            expect(delayTailObserved, "The active delay should produce a measurable tail before preset change.");
+
+            auto initialSnapshot = snapshot(initialState, 48000.0, 2, 64, 2, error);
+            expect(initialSnapshot != nullptr, error);
+            expect(runtime.publish(std::move(initialSnapshot)));
+            float postTransitionPeak = 0.0f;
+            for (int i = 0; i < 80; ++i)
+            {
+                block.clear();
+                runtime.process(block, {});
+                if (i >= 40)
+                    postTransitionPeak = juce::jmax(postTransitionPeak, block.getMagnitude(0, 0, 64));
+            }
+            expect(postTransitionPeak < 1.0e-6f,
+                "Once Initial is active, the outgoing delay must not keep rendering its tail.");
+            runtime.reclaimRetired();
+        }
+
         beginTest("Callback processing performs no heap allocation and handles stereo/sample chunks");
         {
             for (const auto rate : { 44100.0, 48000.0, 96000.0 })

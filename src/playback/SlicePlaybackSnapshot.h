@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 struct SlicePlaybackRegion
@@ -23,16 +24,23 @@ struct SlicePlaybackRegion
 class SlicePlaybackSnapshot final
 {
 public:
+    // Independent editable workspaces may have unrelated revision counters.
+    // Domain 0 remains the compatibility domain for standalone callers/tests.
+    enum class RevisionDomain : std::uint8_t { shared = 0, basic = 1, advanced = 2 };
     static constexpr int midiNoteCount = 128;
     static constexpr int pitchReferenceNote = 60;
 
     static std::unique_ptr<const SlicePlaybackSnapshot> create(
         SampleHandle sample, std::uint64_t expectedSampleId, const SliceEngine& sliceEngine,
         const fx::ChainState* sliceFx = nullptr, double outputSampleRate = 44100.0,
-        std::string* error = nullptr, std::uint64_t sliceFxRevision = 0);
+        std::string* error = nullptr, std::uint64_t sliceFxRevision = 0,
+        RevisionDomain revisionDomain = RevisionDomain::shared,
+        std::optional<ADSRParameters> voiceEnvelope = std::nullopt);
 
     std::uint64_t sampleId() const noexcept { return sourceSampleId; }
     std::uint64_t revision() const noexcept { return sourceRevision; }
+    RevisionDomain revisionDomain() const noexcept { return sourceRevisionDomain; }
+    const std::optional<ADSRParameters>& voiceEnvelope() const noexcept { return sourceVoiceEnvelope; }
     std::uint64_t sliceFxRevision() const noexcept { return sourceFxRevision; }
     const SampleStorage& sample() const noexcept { return *sourceSample; }
     const SampleHandle& sampleHandle() const noexcept { return sourceSample; }
@@ -47,6 +55,8 @@ public:
 private:
     SlicePlaybackSnapshot(SampleHandle sample, std::uint64_t sampleId, std::uint64_t revision,
                           std::uint64_t fxRevision,
+                          RevisionDomain revisionDomain,
+                          std::optional<ADSRParameters> voiceEnvelope,
                           std::vector<SlicePlaybackRegion> regions,
                           std::array<std::vector<std::size_t>, midiNoteCount> noteMap,
                           std::unique_ptr<fx::dsp::FxVoicePoolSnapshot> fxRuntime);
@@ -55,6 +65,8 @@ private:
     const std::uint64_t sourceSampleId;
     const std::uint64_t sourceRevision;
     const std::uint64_t sourceFxRevision;
+    const RevisionDomain sourceRevisionDomain;
+    const std::optional<ADSRParameters> sourceVoiceEnvelope;
     const std::vector<SlicePlaybackRegion> sliceRegions;
     const std::array<std::vector<std::size_t>, midiNoteCount> noteRegions;
     const std::vector<std::size_t> emptyRegions;

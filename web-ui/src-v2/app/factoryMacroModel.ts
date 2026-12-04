@@ -12,6 +12,7 @@ export const factoryPresetCatalog = [
   { id: 'infinite-space', name: 'Infinite Space', tint: '#6a6a98' },
   { id: 'digital-heartbeat', name: 'Digital Heartbeat', tint: '#a04a56' },
   { id: 'angel-exe', name: 'Angel.exe', tint: '#9a6d92' },
+  { id: 'initial', name: 'Initial', tint: '#b7a48a' },
 ] as const;
 
 export const rotaryMaterials = ['heat', 'crush', 'grain', 'motion', 'space', 'chaos', 'air', 'prism',
@@ -24,6 +25,7 @@ export function activeFactoryPreset(factory: FactoryFxDto) {
 export type FactoryMacroView = Omit<FactoryMacroDto, 'material'> & { material: RotaryMaterial };
 
 export function factoryMacroViews(factory: FactoryFxDto): readonly FactoryMacroView[] | null {
+  if (!factory.macrosEnabled) return null;
   if (!activeFactoryPreset(factory) || factory.macros.length !== 6) return null;
   if (factory.macros.some(macro => !rotaryMaterials.includes(macro.material as RotaryMaterial)
     || !Number.isFinite(macro.value) || !Number.isFinite(macro.initialValue))) return null;

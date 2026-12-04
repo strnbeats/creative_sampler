@@ -65,7 +65,7 @@ FactoryPresetDefinition preset(const char* id, const char* name,
     return { id, name, std::move(chain), std::move(macros) };
 }
 
-const std::array<FactoryPresetDefinition, 10> definitions {{
+const std::array<FactoryPresetDefinition, 11> definitions {{
     preset("pink-meltdown", "Pink Meltdown", {
         node("TapeSat", {{"driveDb",8},{"toneHz",12000}}),
         node("Bitcrush", {{"bitDepth",16},{"holdRateHz",18000}}),
@@ -79,7 +79,7 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Crush","Цифровая деградация","crush",.27, {target("Bitcrush","bitDepth",24,6,MacroCurve::integer),target("Bitcrush","holdRateHz",24000,6000,MacroCurve::log)}),
         macro("Grain","Зернистая текстура","grain",.42, {target("GranularTexture","densityHz",2,20,MacroCurve::easeIn),target("GranularTexture","grainMs",180,45,MacroCurve::log)}),
         macro("Motion","Больше движения и ширины","motion",.64, {target("Modulation","rateHz",.08,2.5,MacroCurve::log),target("Modulation","depthMs",0,9,MacroCurve::easeIn)}),
-        macro("Space","Раскрытие хвоста","space",.36, {target("Space","decaySec",.4,6,MacroCurve::log),target("Space","mix",.04,.42,MacroCurve::easeIn)}),
+        macro("Space","Раскрытие хвоста","space",.36, {target("Space","decaySec",.4,6,MacroCurve::log),target("Space","mix",0,.42,MacroCurve::easeIn)}),
         macro("Chaos","Плотнее stutter и повторы","chaos",.18, {target("StutterGate","rateHz",1,12,MacroCurve::log),target("StutterGate","gateDepth",0,.85,MacroCurve::easeIn)})
     }}),
     preset("glass-vocal", "Glass Vocal", {
@@ -90,9 +90,9 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Air","Открытый верх без лишнего drive","air",.64, {target("Filter","cutoffHz",5000,19000,MacroCurve::log),target("TapeSat","driveDb",0,4,MacroCurve::easeIn)}),
         macro("Shine","Яркость и лёгкая сатурация","prism",.38, {target("Filter","resonanceQ",.7,2.5,MacroCurve::easeIn),target("TapeSat","bias",-.05,.12)}),
         macro("Width","Стерео-движение","motion",.52, {target("Modulation","depthMs",0,8,MacroCurve::easeIn),target("Modulation","phaseDeg",0,120)}),
-        macro("Delay","Ясные вокальные повторы","echo",.24, {target("Delay","timeMs",90,520,MacroCurve::log),target("Delay","feedback",.08,.48,MacroCurve::easeIn)}),
+        macro("Delay","Ясные вокальные повторы","echo",.24, {target("Delay","timeMs",90,520,MacroCurve::log),target("Delay","feedback",0,.48,MacroCurve::easeIn)}),
         macro("Texture","Едва заметная зернистость","grain",.17, {target("GranularTexture","mix",0,.24,MacroCurve::easeIn),target("GranularTexture","positionSprayMs",0,70,MacroCurve::easeIn)}),
-        macro("Bloom","Диффузный вокальный хвост","space",.45, {target("Space","decaySec",.5,5.5,MacroCurve::log),target("Space","mix",.05,.38,MacroCurve::easeIn)})
+        macro("Bloom","Диффузный вокальный хвост","space",.45, {target("Space","decaySec",.5,5.5,MacroCurve::log),target("Space","mix",0,.38,MacroCurve::easeIn)})
     }}),
     preset("dreamsick", "Dreamsick", {
         node("Filter", {{"mode",0},{"cutoffHz",11000},{"resonanceQ",.8}}), node("Modulation", {{"mode",0},{"rateHz",.12},{"depthMs",8},{"mix",.22}}),
@@ -100,9 +100,9 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         node("Space", {{"decaySec",6},{"dampingHz",6000},{"mix",.28}})
     }, {{
         macro("Drift","Медленное раскачивание","motion",.40, {target("Modulation","rateHz",.05,.8,MacroCurve::log),target("Modulation","depthMs",0,12,MacroCurve::easeIn)}),
-        macro("Blur","Смягчение атаки и верхов","air",.62, {target("Filter","cutoffHz",18000,3500,MacroCurve::log),target("Filter","mix",.15,.8,MacroCurve::easeIn)}),
+        macro("Blur","Смягчение атаки и верхов","air",.62, {target("Filter","cutoffHz",18000,3500,MacroCurve::log),target("Filter","mix",0,.8,MacroCurve::easeIn)}),
         macro("Shimmer","Гранулярная высота и воздух","prism",.29, {target("GranularTexture","pitchSemitones",0,12,MacroCurve::easeIn),target("GranularTexture","mix",0,.3,MacroCurve::easeIn)}),
-        macro("Depth","От отдельных повторов к глубине","echo",.54, {target("Delay","feedback",.05,.55,MacroCurve::easeIn),target("Delay","mix",.03,.32,MacroCurve::easeIn)}),
+        macro("Depth","От отдельных повторов к глубине","echo",.54, {target("Delay","feedback",0,.55,MacroCurve::easeIn),target("Delay","mix",0,.32,MacroCurve::easeIn)}),
         macro("Motion","Медленный фильтровый пульс","energy",.23, {target("Filter","resonanceQ",.5,4,MacroCurve::easeIn),target("Modulation","rateHz",.05,.45,MacroCurve::log)}),
         macro("Atmosphere","Длинное диффузное пространство","space",.72, {target("Space","decaySec",1,10,MacroCurve::log),target("Space","stereoWidth",.2,1,MacroCurve::easeOut)})
     }}),
@@ -128,7 +128,7 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Dust","Потеря верхов без добавления шума","grain",.20, {target("Filter","cutoffHz",18000,5000,MacroCurve::log),target("Bitcrush","bitDepth",24,16)}),
         macro("Wow","Неспешная модуляция высоты/тембра","motion",.38, {target("Modulation","rateHz",.05,1.2,MacroCurve::log),target("Modulation","phaseDeg",0,90)}),
         macro("Flutter","Более быстрая лёгкая нестабильность","heat",.14, {target("Modulation","depthMs",0,3,MacroCurve::easeIn),target("Modulation","feedback",0,.3,MacroCurve::easeIn)}),
-        macro("Echo","Затемняющиеся повторы","echo",.44, {target("Delay","feedback",.08,.65,MacroCurve::easeIn),target("Delay","toneHz",14000,2200,MacroCurve::log)}),
+        macro("Echo","Затемняющиеся повторы","echo",.44, {target("Delay","feedback",0,.65,MacroCurve::easeIn),target("Delay","toneHz",14000,2200,MacroCurve::log)}),
         macro("Wear","Изношенность и узкая полоса","crush",.30, {target("Bitcrush","holdRateHz",30000,7000,MacroCurve::log),target("Bitcrush","mix",0,.65,MacroCurve::easeIn)})
     }}),
     preset("liquid-motion", "Liquid Motion", {
@@ -140,7 +140,7 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Phase","Глубина chorus/flanger","echo",.46, {target("Modulation","depthMs",0,14,MacroCurve::easeIn),target("Modulation","feedback",0,.55,MacroCurve::easeIn)}),
         macro("Flow","Непрерывное стерео-движение","motion",.63, {target("Modulation","rateHz",.08,3,MacroCurve::log),target("Modulation","phaseDeg",0,180)}),
         macro("Width","Стерео-ширина wet component","chrome",.33, {target("Modulation","phaseDeg",0,150),target("Space","stereoWidth",0,1,MacroCurve::easeOut)}),
-        macro("Focus","Сужение спектра к ясному центру","air",.47, {target("Filter","cutoffHz",20000,2500,MacroCurve::log),target("Filter","mix",.2,1,MacroCurve::easeIn)})
+        macro("Focus","Сужение спектра к ясному центру","air",.47, {target("Filter","cutoffHz",20000,2500,MacroCurve::log),target("Filter","mix",0,1,MacroCurve::easeIn)})
     }}),
     preset("chrome-tears", "Chrome Tears", {
         node("TapeSat", {{"driveDb",4},{"bias",.1},{"toneHz",18000}}), node("Filter", {{"mode",0},{"cutoffHz",20000},{"resonanceQ",.7}}),
@@ -150,16 +150,16 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Chrome","Металлическое отражение","chrome",.74, {target("Modulation","mode",0,1,MacroCurve::stepped),target("Modulation","feedback",0,.68,MacroCurve::easeIn)}),
         macro("Bend","Нестабильность высоты через delay modulation","motion",.32, {target("Modulation","rateHz",.05,1.4,MacroCurve::log),target("Modulation","depthMs",0,12,MacroCurve::easeIn)}),
         macro("Gleam","Блестящий верх","prism",.56, {target("Filter","cutoffHz",4000,20000,MacroCurve::log),target("TapeSat","driveDb",0,5,MacroCurve::easeIn)}),
-        macro("Tears","Широкий modulated echo","air",.46, {target("Delay","timeMs",80,440,MacroCurve::log),target("Delay","mix",.02,.4,MacroCurve::easeIn)}),
+        macro("Tears","Широкий modulated echo","air",.46, {target("Delay","timeMs",80,440,MacroCurve::log),target("Delay","mix",0,.4,MacroCurve::easeIn)}),
         macro("Rattle","Стеклянный granular edge","grain",.23, {target("GranularTexture","grainMs",220,30,MacroCurve::log),target("GranularTexture","densityHz",2,18,MacroCurve::easeIn)}),
-        macro("Mirror","Длинный отражённый tail","echo",.61, {target("Space","preDelayMs",0,160,MacroCurve::easeIn),target("Space","mix",.05,.46,MacroCurve::easeIn)})
+        macro("Mirror","Длинный отражённый tail","echo",.61, {target("Space","preDelayMs",0,160,MacroCurve::easeIn),target("Space","mix",0,.46,MacroCurve::easeIn)})
     }}),
     preset("infinite-space", "Infinite Space", {
         node("Filter", {{"mode",0},{"cutoffHz",12000},{"resonanceQ",.7}}), node("GranularTexture", {{"grainMs",210},{"densityHz",7},{"positionSprayMs",160},{"mix",.2}}),
         node("Delay", {{"timeMs",740},{"feedback",.35},{"mix",.24}}), node("Space", {{"decaySec",10},{"dampingHz",4000},{"preDelayMs",80},{"mix",.36}})
     }, {{
         macro("Horizon","Размер и длинный хвост","space",.78, {target("Space","size",.5,2,MacroCurve::easeIn),target("Space","decaySec",1,12,MacroCurve::log)}),
-        macro("Mist","Рассеивание и затемнение","air",.54, {target("Space","dampingHz",16000,2000,MacroCurve::log),target("Space","mix",.08,.5,MacroCurve::easeIn)}),
+        macro("Mist","Рассеивание и затемнение","air",.54, {target("Space","dampingHz",16000,2000,MacroCurve::log),target("Space","mix",0,.5,MacroCurve::easeIn)}),
         macro("Freeze","От обычных grains к зависающей текстуре","prism",.37, {target("GranularTexture","densityHz",2,28,MacroCurve::easeIn),target("GranularTexture","grainMs",80,250,MacroCurve::log)}),
         macro("Distance","Предзадержка дальнего отражения","echo",.62, {target("Space","preDelayMs",0,200,MacroCurve::easeIn),target("Delay","timeMs",180,1200,MacroCurve::log)}),
         macro("Gravity","Низкий тёмный спектр","chrome",.29, {target("Filter","cutoffHz",18000,800,MacroCurve::log),target("Space","dampingHz",18000,1500,MacroCurve::log)}),
@@ -175,7 +175,7 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Snap","Быстрый transient через drive","heat",.44, {target("TapeSat","driveDb",0,10,MacroCurve::easeIn),target("Filter","cutoffHz",5000,16000,MacroCurve::log)}),
         macro("Steps","Смена размера повторяемого окна","echo",.27, {target("StutterGate","repeatWindowMs",700,50,MacroCurve::log),target("StutterGate","repeatCount",1,6,MacroCurve::integer)}),
         macro("Glitch","Глубина и интенсивность прерывания","chaos",.19, {target("StutterGate","gateDepth",0,.75,MacroCurve::easeIn),target("Bitcrush","jitter",0,.65,MacroCurve::easeIn)}),
-        macro("Push","Подвижные повторы","motion",.63, {target("Modulation","rateHz",.08,4,MacroCurve::log),target("Delay","feedback",.05,.72,MacroCurve::easeIn)})
+        macro("Push","Подвижные повторы","motion",.63, {target("Modulation","rateHz",.08,4,MacroCurve::log),target("Delay","feedback",0,.72,MacroCurve::easeIn)})
     }}),
     preset("angel-exe", "Angel.exe", {
         node("Bitcrush", {{"bitDepth",18},{"holdRateHz",32000},{"mix",.16}}), node("Filter", {{"mode",0},{"cutoffHz",19000},{"resonanceQ",.7}}),
@@ -187,8 +187,14 @@ const std::array<FactoryPresetDefinition, 10> definitions {{
         macro("Error","От лёгкого цифрового sheen к деградации","crush",.37, {target("Bitcrush","bitDepth",24,5,MacroCurve::integer),target("Bitcrush","holdRateHz",30000,3000,MacroCurve::log)}),
         macro("Flicker","Прерывистость и ритмический акцент","energy",.18, {target("StutterGate","rateHz",.5,14,MacroCurve::log),target("StutterGate","gateDepth",0,.9,MacroCurve::easeIn)}),
         macro("Stain","Тёплая неравномерная окраска","film",.28, {target("TapeSat","bias",-.2,.35),target("TapeSat","driveDb",0,12,MacroCurve::easeIn)}),
-        macro("Ascend","Светящийся большой хвост","space",.63, {target("Space","decaySec",.4,9,MacroCurve::log),target("Space","mix",.04,.48,MacroCurve::easeIn)})
-    }})
+        macro("Ascend","Светящийся большой хвост","space",.63, {target("Space","decaySec",.4,9,MacroCurve::log),target("Space","mix",0,.48,MacroCurve::easeIn)})
+    }}),
+    []
+    {
+        auto result = preset("initial", "Initial", {}, {});
+        result.macrosEnabled = false;
+        return result;
+    }()
 }};
 
 double transformed(const MacroTarget& targetSpec, double value) noexcept
@@ -224,7 +230,7 @@ bool mappingExists(const FactoryPresetDefinition& presetDef, const MacroTarget& 
 }
 }
 
-const std::array<FactoryPresetDefinition, 10>& factoryPresets() { return definitions; }
+const std::array<FactoryPresetDefinition, 11>& factoryPresets() { return definitions; }
 
 const FactoryPresetDefinition* findFactoryPreset(const std::string& id) noexcept
 {
@@ -261,12 +267,18 @@ bool fromFactoryPresetValueTree(const juce::ValueTree& tree, std::string& preset
     const auto chainTree = tree.getChildWithName("FX_ENGINE_STATE");
     Validation validation;
     ChainState parsedChain;
-    if (parsedId.empty() || !fromValueTree(chainTree, parsedChain, validation)
-        || !validate(parsedChain, true).valid())
+    const auto isInitialBypass = parsedId == "initial";
+    const auto chainValid = isInitialBypass
+        ? chainTree.isValid() && chainTree.getProperty("presetId").toString() == "initial"
+            && chainTree.getNumChildren() == 0
+        : fromValueTree(chainTree, parsedChain, validation) && validate(parsedChain, true).valid();
+    if (parsedId.empty() || !chainValid)
     {
         error = "Factory preset state contains an invalid executable chain.";
         return false;
     }
+    if (isInitialBypass)
+        parsedChain.presetId = "initial";
     if ((parsedId == "legacy-basic-v0" && parsedChain.presetId != parsedId)
         || (parsedId != "legacy-basic-v0"
             && (findFactoryPreset(parsedId) == nullptr || parsedChain.presetId != parsedId)))
@@ -284,6 +296,11 @@ bool applyMacroValues(const FactoryPresetDefinition& presetDef,
                       std::string& error)
 {
     error.clear();
+    if (!presetDef.macrosEnabled)
+    {
+        result = presetDef.chain;
+        return true;
+    }
     if (!validate(presetDef.chain, true).valid())
     {
         error = "Factory preset chain is invalid or not executable.";

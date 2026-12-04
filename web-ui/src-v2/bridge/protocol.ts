@@ -94,6 +94,7 @@ export type NativeSnapshot = {
   sequence: Revision;
   app: { status: 'ready' | 'loading' | 'error'; message: string | null;
     workspaceMode: 'basic' | 'advanced';
+    basicEnvelope?: { attackSeconds: number; decaySeconds: number; sustainLevel: number; releaseSeconds: number };
     autoSlicing: { status: 'idle' | 'analysing' | 'slicing' | 'ready' | 'fallback' | 'failed' | 'preserved'; message: string; sliceCount: number } };
   fx: { presetName: string; tone: number; drive: number; echo: number; blend: number; factory: FactoryFxDto };
   sample: SampleMetadataDto | null;
@@ -101,7 +102,7 @@ export type NativeSnapshot = {
   slices: SliceDto[];
   analysis: AnalysisDto | null;
   sampleTransport: { status: 'stopped' | 'playing'; positionSamples: number } | null;
-  activeVoices: null;
+  activeVoices: number[] | null;
 };
 
 export type FactoryMacroDto = {
@@ -119,6 +120,7 @@ export type FactoryFxDto = {
   revision: Revision;
   pending: boolean;
   error: string;
+  macrosEnabled: boolean;
   macros: FactoryMacroDto[];
 };
 

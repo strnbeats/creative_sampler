@@ -36,6 +36,7 @@ struct FxMacroDisplaySnapshot
     std::array<Macro, 6> macros;
     std::uint64_t revision = 0;
     bool pending = false;
+    bool macrosEnabled = false;
     std::string error;
 };
 
@@ -106,6 +107,10 @@ public:
     juce::String basicFxPresetName() const;
     bool setFactoryPreset(const juce::String& presetId) noexcept;
     bool setFactoryMacroParameter(int slot, float normalizedValue) noexcept;
+    ADSRParameters basicEnvelopeParameters() const noexcept;
+    bool setBasicEnvelopeParameter(const juce::String& parameter, float normalizedValue) noexcept;
+    bool queueUiMidiNote(int note, int velocity, bool noteOn) noexcept;
+    std::array<bool, 128> activeMidiNotes() const noexcept { return slicePlaybackEngine.activeMidiNotes(); }
     FxMacroDisplaySnapshot factoryMacroDisplaySnapshot() const;
     // Internal C++ entry point for FX runtime experiments. Call only from a
     // worker/control thread; snapshots are prepared here and applied by audio.
@@ -183,6 +188,8 @@ private:
     WorkspaceSliceState workspaceSlices;
     std::uint64_t currentSampleIdentity = 0;
     std::uint64_t publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+    ADSRParameters lastPublishedBasicEnvelope {};
+    bool hasPublishedBasicEnvelope = false;
     WorkspaceMode publishedWorkspaceMode = WorkspaceMode::advanced;
     SampleHandle currentSample;
     AnalysisCoordinator analysisCoordinator;

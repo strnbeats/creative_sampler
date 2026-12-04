@@ -2,6 +2,7 @@
 
 #include "AutoSlicePlanner.h"
 #include "../sample/SampleStorage.h"
+#include "../playback/SlicePlaybackSnapshot.h"
 
 namespace fx { struct ChainState; }
 
@@ -31,7 +32,10 @@ public:
                       SliceEngine&, SlicePlaybackEngine* activePlayback,
                       const fx::ChainState* sliceFx = nullptr,
                       double outputSampleRate = 44100.0,
-                      std::uint64_t sliceFxRevision = 0);
+                      std::uint64_t sliceFxRevision = 0,
+                      SlicePlaybackSnapshot::RevisionDomain revisionDomain =
+                          SlicePlaybackSnapshot::RevisionDomain::shared,
+                      std::optional<ADSRParameters> voiceEnvelope = std::nullopt);
 
 private:
     std::uint64_t serial = 0;

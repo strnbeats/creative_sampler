@@ -7,7 +7,7 @@
 - Production runtime: `legacy-basic` обслуживает прежние APVTS Tone/Drive/Echo/Blend; immutable global chains исполняют зарегистрированные DSP modules, а slice scope доступен только для Filter, Bitcrush, Modulation и StutterGate. FX-5 добавляет десять factory definitions, шесть host-automatable macro slots и worker-prepared preset changes. FX-6 подключил production preset browser и Organic MacroDial к native state/runtime; проверка в DAW относится к FX-7.
 - Basic/Advanced: независимые Slice Plan модели добавлены в текущую незакоммиченную рабочую копию, но ещё требуют Windows CI и пользовательской проверки в DAW.
 - UI: FX-6 подключил shared Organic Depth artwork и preset-specific MacroDial к factory FX-5 в production Basic; проверка в реальном VST3 host остаётся FX-7.
-- FX-7 acceptance status: локальные macOS Release targets, CTest, Python suite и production UI checks прошли в текущей рабочей копии. Windows Actions не запускался: текущие FX/C.24–C.26 изменения не закоммичены, поэтому run на `main` собрал бы устаревший `5fd6646`, а commit/push не разрешены. Актуального Windows artifact и реального FL Studio прогона пока нет; FX-7 и C.24 остаются открытыми. Подробности и ручной checklist: [FX-7 Release / DAW Acceptance](FX7_RELEASE_DAW_ACCEPTANCE.md).
+- FX-7.2 implementation status: рабочая копия добавляет independent playback revision domains, additive polyphonic voice mixing, per-trigger/channel Note Off, factory bypass `Initial`, Basic Slice Keyboard и Gate-default voice Envelope. Локальные Release builds, FX/playback tests, полный CTest и Web UI checks прошли после этих изменений. Windows Actions и FL Studio не запускались: изменения остаются незакоммиченными, а прежний RC не содержит их. FX-7 и C.24 остаются открытыми. Фактические причины, ограничения и ручные проверки: [FX-7.2 report](FX7_2_FL_FEEDBACK_FIXES.md) и [FX-7 acceptance checklist](FX7_RELEASE_DAW_ACCEPTANCE.md).
 - Нельзя удалять или переписывать текущие dirty changes Auto Slicing и Basic/Advanced state.
 
 ## Очерёдность
@@ -95,6 +95,8 @@ Production VST3 host automation/state recall, быстрые переключе�
 Профилировать и прослушать весь preset catalog. Проверить Windows и macOS VST3, Standalone, state/automation, MIDI, цепи и transitions в реальных хостах. Отдельно выполнить пользовательскую проверку Basic visual concept и sound.
 
 **Gate:** не включать Experimental FX controls или объявлять восстановление завершённым до подтверждённых аудиорезультатов, тестов и DAW проверки.
+
+**FX-7.2 feedback fixes (local working copy):** исправлены сравнение независимых Basic/Advanced playback revisions и ослабление каждого голоса при layering. Добавлен отдельный dry bypass factory choice `Initial`, а intensity macro targets для mix/feedback доведены до точного нуля. Basic получил Slice Keyboard и независимый Gate-default voice envelope. Эти изменения прошли локальный macOS CTest/UI/build набор, но пока не собраны Windows CI и не проверены в FL Studio. Layered full-scale headroom, Note Off вместе с живыми FX tails, host automation/state recall новых параметров и реальный WebView layout остаются ручной acceptance-проверкой. См. [FX-7.2 report](FX7_2_FL_FEEDBACK_FIXES.md).
 
 ## Не входит в первую поставку
 

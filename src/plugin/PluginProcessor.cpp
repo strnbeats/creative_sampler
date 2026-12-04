@@ -90,7 +90,12 @@ void CreativeSamplerAudioProcessor::prepareToPlay(double sampleRate, int samples
     {
         auto snapshot = SlicePlaybackSnapshot::create(currentSample, activeSlices.sampleId(),
             activeSlices, activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig,
-            sampleRate, nullptr, activeSliceFxRevision);
+            sampleRate, nullptr, activeSliceFxRevision,
+            workspaceSlices.mode() == WorkspaceMode::basic
+                ? SlicePlaybackSnapshot::RevisionDomain::basic
+                : SlicePlaybackSnapshot::RevisionDomain::advanced,
+            workspaceSlices.mode() == WorkspaceMode::basic
+                ? std::optional<ADSRParameters>(basicEnvelopeParameters()) : std::nullopt);
         if (snapshot != nullptr && slicePlaybackEngine.publishSnapshot(std::move(snapshot)))
         {
             publishedSliceRevision = activeSlices.revision();
@@ -167,7 +172,12 @@ bool CreativeSamplerAudioProcessor::prepareAndPublishSliceFxChain(
         const auto nextFxRevision = activeSliceFxRevision + 1;
         auto snapshot = SlicePlaybackSnapshot::create(currentSample, activeSlices.sampleId(),
             activeSlices, stagedConfig.nodes.empty() ? nullptr : &stagedConfig,
-            fxPreparedSampleRate, &error, nextFxRevision);
+            fxPreparedSampleRate, &error, nextFxRevision,
+            workspaceSlices.mode() == WorkspaceMode::basic
+                ? SlicePlaybackSnapshot::RevisionDomain::basic
+                : SlicePlaybackSnapshot::RevisionDomain::advanced,
+            workspaceSlices.mode() == WorkspaceMode::basic
+                ? std::optional<ADSRParameters>(basicEnvelopeParameters()) : std::nullopt);
         if (snapshot == nullptr)
         {
             if (error.empty()) error = "Could not prepare the slice FX playback snapshot.";
@@ -332,6 +342,14 @@ CreativeSamplerAudioProcessor::createParameterLayout()
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID { "volume", 1 }, "Volume",
         juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.8f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "basic_env_attack", 1 },
+        "Basic Envelope Attack", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "basic_env_decay", 1 },
+        "Basic Envelope Decay", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "basic_env_sustain", 1 },
+        "Basic Envelope Sustain", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 1.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "basic_env_release", 1 },
+        "Basic Envelope Release", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "fx_tone", 1 },
         "FX Tone", juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 1.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "fx_drive", 1 },
@@ -382,7 +400,11 @@ bool CreativeSamplerAudioProcessor::setWorkspaceMode(WorkspaceMode mode) noexcep
     {
         auto snapshot = SlicePlaybackSnapshot::create(currentSample, targetSlices.sampleId(), targetSlices,
             activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig, fxPreparedSampleRate,
-            nullptr, activeSliceFxRevision);
+            nullptr, activeSliceFxRevision, mode == WorkspaceMode::basic
+                ? SlicePlaybackSnapshot::RevisionDomain::basic
+                : SlicePlaybackSnapshot::RevisionDomain::advanced,
+            mode == WorkspaceMode::basic
+                ? std::optional<ADSRParameters>(basicEnvelopeParameters()) : std::nullopt);
         if (!slicePlaybackEngine.publishSnapshot(std::move(snapshot)))
             return false;
         publishedSliceRevision = targetSlices.revision();
@@ -484,6 +506,7 @@ FxMacroDisplaySnapshot CreativeSamplerAudioProcessor::factoryMacroDisplaySnapsho
     if (const auto* preset = fx::findFactoryPreset(activeFactoryPresetId))
     {
         result.presetName = preset->name;
+        result.macrosEnabled = preset->macrosEnabled;
         for (std::size_t i = 0; i < preset->macros.size(); ++i)
         {
             auto& target = result.macros[i];
@@ -720,6 +743,7 @@ void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
     }
     slicePlaybackEngine.setCurrentSampleId(sampleId);
     publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+    hasPublishedBasicEnvelope = false;
     publishSliceSnapshotIfNeeded();
     analysisCoordinator.setCurrentSample(sampleId);
     try
@@ -796,15 +820,22 @@ void CreativeSamplerAudioProcessor::timerCallback()
 void CreativeSamplerAudioProcessor::publishSliceSnapshotIfNeeded()
 {
     const auto& activeSlices = workspaceSlices.active();
+    const auto envelope = basicEnvelopeParameters();
+    const auto basicEnvelopeChanged = workspaceSlices.mode() == WorkspaceMode::basic
+        && (!hasPublishedBasicEnvelope || !(envelope == lastPublishedBasicEnvelope));
     if (currentSample == nullptr || activeSlices.sampleId() == 0
         || activeSlices.sampleId() != currentSampleIdentity
         || (publishedWorkspaceMode == workspaceSlices.mode()
-            && publishedSliceRevision == activeSlices.revision()))
+            && publishedSliceRevision == activeSlices.revision() && !basicEnvelopeChanged))
         return;
 
     auto snapshot = SlicePlaybackSnapshot::create(currentSample, activeSlices.sampleId(), activeSlices,
         activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig, fxPreparedSampleRate,
-        nullptr, activeSliceFxRevision);
+        nullptr, activeSliceFxRevision, workspaceSlices.mode() == WorkspaceMode::basic
+            ? SlicePlaybackSnapshot::RevisionDomain::basic
+            : SlicePlaybackSnapshot::RevisionDomain::advanced,
+        workspaceSlices.mode() == WorkspaceMode::basic
+            ? std::optional<ADSRParameters>(envelope) : std::nullopt);
     if (snapshot == nullptr)
     {
         currentImportStatusKind = ImportStatus::failed;
@@ -823,6 +854,42 @@ void CreativeSamplerAudioProcessor::publishSliceSnapshotIfNeeded()
     }
     publishedSliceRevision = activeSlices.revision();
     publishedWorkspaceMode = workspaceSlices.mode();
+    if (workspaceSlices.mode() == WorkspaceMode::basic)
+    {
+        lastPublishedBasicEnvelope = envelope;
+        hasPublishedBasicEnvelope = true;
+    }
+}
+
+ADSRParameters CreativeSamplerAudioProcessor::basicEnvelopeParameters() const noexcept
+{
+    const auto read = [this](const char* id, float fallback)
+    {
+        const auto* value = parameters.getRawParameterValue(id);
+        return value != nullptr ? value->load(std::memory_order_relaxed) : fallback;
+    };
+    return { read("basic_env_attack", 0.0f), read("basic_env_decay", 0.0f),
+             read("basic_env_sustain", 1.0f), read("basic_env_release", 0.0f) };
+}
+
+bool CreativeSamplerAudioProcessor::setBasicEnvelopeParameter(const juce::String& parameter,
+                                                                float normalizedValue) noexcept
+{
+    if (!std::isfinite(normalizedValue) || normalizedValue < 0.0f || normalizedValue > 1.0f)
+        return false;
+    const auto id = "basic_env_" + parameter;
+    auto* control = parameters.getParameter(id);
+    if (control == nullptr)
+        return false;
+    control->beginChangeGesture();
+    control->setValueNotifyingHost(normalizedValue);
+    control->endChangeGesture();
+    return true;
+}
+
+bool CreativeSamplerAudioProcessor::queueUiMidiNote(int note, int velocity, bool noteOn) noexcept
+{
+    return slicePlaybackEngine.queueUiNote(note, velocity, noteOn);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
@@ -911,7 +978,9 @@ void CreativeSamplerAudioProcessor::pollAutoSlice()
                 currentSample, basicSlices,
                 workspaceSlices.mode() == WorkspaceMode::basic ? &slicePlaybackEngine : nullptr,
                 activeSliceFxConfig.nodes.empty() ? nullptr : &activeSliceFxConfig,
-                fxPreparedSampleRate, activeSliceFxRevision))
+                fxPreparedSampleRate, activeSliceFxRevision,
+                SlicePlaybackSnapshot::RevisionDomain::basic,
+                basicEnvelopeParameters()))
             {
                 currentAutoSliceStatus = AutoSliceStatus::failed;
                 currentAutoSliceMessage = "The slice plan could not be applied safely; current slices were preserved.";

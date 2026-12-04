@@ -112,6 +112,15 @@ int main(int argc, char** argv)
                 return 1;
         return 0;
     }
+    if (argc > 1 && juce::String(argv[1]) == "--slice-playback-test")
+    {
+        tests.add(getSlicePlaybackEngineTest());
+        runner.runTests(tests);
+        for (auto i = 0; i < runner.getNumResults(); ++i)
+            if (const auto* result = runner.getResult(i); result != nullptr && result->failures > 0)
+                return 1;
+        return 0;
+    }
     if (argc > 1 && juce::String(argv[1]) == "--transient-test")
     {
         tests.add(getTransientAnalyzerTest());

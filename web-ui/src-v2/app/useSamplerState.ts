@@ -27,12 +27,18 @@ function validateSnapshot(value: NativeSnapshot) {
     && /^\d+$/.test(value.fx.factory.revision)
     && typeof value.fx.factory?.pending === 'boolean'
     && typeof value.fx.factory?.error === 'string'
+    && typeof value.fx.factory?.macrosEnabled === 'boolean'
     && Array.isArray(value.fx.factory?.macros) && value.fx.factory.macros.length === 6
     && value.fx.factory.macros.every(macro => typeof macro.label === 'string'
       && typeof macro.hint === 'string' && typeof macro.material === 'string'
       && Number.isFinite(macro.initialValue) && Number.isFinite(macro.value)
       && Array.isArray(macro.targets) && macro.targets.every(target => typeof target === 'string'))
     && Array.isArray(value.slices)
+    && (value.activeVoices === null || (Array.isArray(value.activeVoices)
+      && value.activeVoices.every(note => Number.isInteger(note) && note >= 0 && note <= 127)))
+    && (!value.app.basicEnvelope || [value.app.basicEnvelope.attackSeconds,
+      value.app.basicEnvelope.decaySeconds, value.app.basicEnvelope.sustainLevel,
+      value.app.basicEnvelope.releaseSeconds].every(Number.isFinite))
     && (value.sample === null || (typeof value.sample.id === 'string'
       && Number.isFinite(value.sample.sampleRate) && Number.isFinite(value.sample.sampleCount)))
     && value.slices.every(slice => typeof slice.id === 'string'

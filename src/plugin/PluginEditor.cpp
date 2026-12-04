@@ -521,6 +521,50 @@ CreativeSamplerAudioProcessorEditor::CreativeSamplerAudioProcessorEditor(
             }
             done(makeV2Ack(requestId, webViewV2Snapshot(requestId).getDynamicObject()->getProperty("result")));
         })
+        .withNativeFunction("setUiV2BasicEnvelope", [this](const juce::Array<juce::var>& args,
+                                                               juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            juce::String requestId, errorCode, errorMessage;
+            if (args.isEmpty() || !getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode.isEmpty() ? "INVALID_ARGUMENT" : errorCode,
+                                 errorMessage.isEmpty() ? "Missing envelope request." : errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            const auto parameter = request->getProperty("parameter").toString();
+            const auto rawValue = request->getProperty("value");
+            if ((!rawValue.isDouble() && !rawValue.isInt() && !rawValue.isInt64())
+                || !audioProcessor.setBasicEnvelopeParameter(parameter, static_cast<float>(rawValue)))
+            {
+                done(makeV2Error(requestId, "INVALID_VALUE", "Envelope parameter or value is invalid."));
+                return;
+            }
+            done(webViewV2Snapshot(requestId));
+        })
+        .withNativeFunction("playUiV2SliceNote", [this](const juce::Array<juce::var>& args,
+                                                            juce::WebBrowserComponent::NativeFunctionCompletion done)
+        {
+            juce::String requestId, errorCode, errorMessage;
+            if (args.isEmpty() || !getV2Request(args[0], requestId, errorCode, errorMessage))
+            {
+                done(makeV2Error(requestId, errorCode.isEmpty() ? "INVALID_ARGUMENT" : errorCode,
+                                 errorMessage.isEmpty() ? "Missing slice note request." : errorMessage));
+                return;
+            }
+            const auto* request = args[0].getDynamicObject();
+            const auto note = static_cast<int>(request->getProperty("note"));
+            const auto rawVelocity = request->getProperty("velocity");
+            const auto action = request->getProperty("action").toString();
+            if ((action != "on" && action != "off")
+                || (!rawVelocity.isDouble() && !rawVelocity.isInt() && !rawVelocity.isInt64())
+                || !audioProcessor.queueUiMidiNote(note, static_cast<int>(rawVelocity), action == "on"))
+            {
+                done(makeV2Error(requestId, "INVALID_VALUE", "Slice note is invalid or the playback queue is full."));
+                return;
+            }
+            done(webViewV2Snapshot(requestId));
+        })
         .withNativeFunction("importSampleV2", [this](const juce::Array<juce::var>& args,
                                                         juce::WebBrowserComponent::NativeFunctionCompletion done)
         {
@@ -812,6 +856,13 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
     slicing->setProperty("message", audioProcessor.autoSliceStatus());
     slicing->setProperty("sliceCount", static_cast<int>(audioProcessor.basicSliceEngine().slices().size()));
     app->setProperty("autoSlicing", juce::var(slicing.get()));
+    const auto envelopeValues = audioProcessor.basicEnvelopeParameters();
+    auto basicEnvelope = makeObject();
+    basicEnvelope->setProperty("attackSeconds", envelopeValues.attackSeconds);
+    basicEnvelope->setProperty("decaySeconds", envelopeValues.decaySeconds);
+    basicEnvelope->setProperty("sustainLevel", envelopeValues.sustainLevel);
+    basicEnvelope->setProperty("releaseSeconds", envelopeValues.releaseSeconds);
+    app->setProperty("basicEnvelope", juce::var(basicEnvelope.get()));
     snapshot->setProperty("app", juce::var(app.get()));
     auto fx = makeObject();
     const auto fxValues = audioProcessor.basicFxParameters();
@@ -826,6 +877,7 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
     factory->setProperty("presetName", juce::String::fromUTF8(factoryState.presetName.c_str()));
     factory->setProperty("revision", uint64String(factoryState.revision));
     factory->setProperty("pending", factoryState.pending);
+    factory->setProperty("macrosEnabled", factoryState.macrosEnabled);
     factory->setProperty("error", juce::String::fromUTF8(factoryState.error.c_str()));
     juce::Array<juce::var> macroItems;
     for (const auto& macro : factoryState.macros)
@@ -970,7 +1022,11 @@ juce::var CreativeSamplerAudioProcessorEditor::webViewV2Snapshot(const juce::Str
         snapshot->setProperty("analysis", juce::var());
         snapshot->setProperty("sampleTransport", juce::var());
     }
-    snapshot->setProperty("activeVoices", juce::var());
+    juce::Array<juce::var> activeNotes;
+    const auto noteFlags = audioProcessor.activeMidiNotes();
+    for (std::size_t note = 0; note < noteFlags.size(); ++note)
+        if (noteFlags[note]) activeNotes.add(static_cast<int>(note));
+    snapshot->setProperty("activeVoices", activeNotes);
 
     return makeV2Ack(requestId, juce::var(snapshot.get()));
 }
@@ -1081,6 +1137,9 @@ void CreativeSamplerAudioProcessorEditor::publishUiV2Events()
         + juce::String::fromUTF8(factoryState.error.c_str());
     for (const auto& macro : factoryState.macros)
         fingerprint += ":" + juce::String(macro.value, 4);
+    const auto activeNotes = audioProcessor.activeMidiNotes();
+    for (std::size_t note = 0; note < activeNotes.size(); ++note)
+        if (activeNotes[note]) fingerprint += ":n" + juce::String(static_cast<int>(note));
 
     if (fingerprint != lastUiV2Fingerprint)
     {

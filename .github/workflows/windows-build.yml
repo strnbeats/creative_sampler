@@ -94,7 +94,7 @@ jobs:
             '--build', 'build', '--config', 'Release',
             '--target', 'CreativeSampler_VST3', 'CreativeSampler_Standalone', 'CreativeSamplerTests',
               'AutoSlicingValidationRunner', 'ConservativePrototypeReplay', 'SliceQualityDiagnosticsTests',
-              'NativeConservativeIntegrationTests',
+              'NativeConservativeIntegrationTests', 'Fx7PluginStateTests',
             '--parallel', '4'
           )
           & cmake @buildArgs *> $buildLog

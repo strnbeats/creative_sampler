@@ -37,11 +37,12 @@ struct FactoryPresetDefinition
     std::string name;
     ChainState chain;
     std::array<MacroDefinition, 6> macros;
+    bool macrosEnabled = true;
 };
 
 using MacroValues = std::array<double, 6>;
 
-const std::array<FactoryPresetDefinition, 10>& factoryPresets();
+const std::array<FactoryPresetDefinition, 11>& factoryPresets();
 const FactoryPresetDefinition* findFactoryPreset(const std::string& id) noexcept;
 // Resolves mappings against the preset's real chain and returns a validated
 // value copy. This runs on the control/worker thread, never in processBlock().
