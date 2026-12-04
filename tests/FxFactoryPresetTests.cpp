@@ -165,7 +165,8 @@ public:
             for (int channel = 0; channel < audio.getNumChannels(); ++channel)
                 for (int frame = 0; frame < audio.getNumSamples(); ++frame)
                     outputFinite = outputFinite && std::isfinite(audio.getSample(channel, frame));
-            expect(outputFinite);
+            expect(outputFinite, "Non-finite DSP output for factory preset "
+                + juce::String::fromUTF8(preset.id.c_str()));
         }
     }
 };

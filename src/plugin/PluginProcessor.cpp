@@ -492,7 +492,7 @@ void CreativeSamplerAudioProcessor::setStateInformation(const void* data, int si
         if (!fx::fromFactoryPresetValueTree(factoryState, restoredFactoryId,
                 restoredFactoryChain, factoryStateError))
         {
-            failRestore("the saved factory preset is invalid.");
+            failRestore("the saved factory preset is invalid: " + factoryStateError);
             return;
         }
     }

@@ -268,13 +268,35 @@ bool fromFactoryPresetValueTree(const juce::ValueTree& tree, std::string& preset
     Validation validation;
     ChainState parsedChain;
     const auto isInitialBypass = parsedId == "initial";
-    const auto chainValid = isInitialBypass
-        ? chainTree.isValid() && chainTree.getProperty("presetId").toString() == "initial"
-            && chainTree.getNumChildren() == 0
-        : fromValueTree(chainTree, parsedChain, validation) && validate(parsedChain, true).valid();
+    bool chainValid = false;
+    if (isInitialBypass)
+    {
+        chainValid = chainTree.isValid()
+            && chainTree.getProperty("presetId").toString() == "initial"
+            && chainTree.getNumChildren() == 0;
+        if (!chainValid)
+            error = "Initial must contain a valid empty FX_ENGINE_STATE chain.";
+    }
+    else
+    {
+        chainValid = fromValueTree(chainTree, parsedChain, validation);
+        if (chainValid)
+        {
+            validation = validate(parsedChain, true);
+            chainValid = validation.valid();
+        }
+        if (!chainValid)
+        {
+            if (!validation.issues.empty())
+                error = validation.issues.front().code + ": " + validation.issues.front().detail;
+            else
+                error = "Factory preset chain tree is missing or malformed.";
+        }
+    }
     if (parsedId.empty() || !chainValid)
     {
-        error = "Factory preset state contains an invalid executable chain.";
+        if (error.empty())
+            error = "Factory preset state contains an invalid executable chain.";
         return false;
     }
     if (isInitialBypass)
@@ -283,7 +305,8 @@ bool fromFactoryPresetValueTree(const juce::ValueTree& tree, std::string& preset
         || (parsedId != "legacy-basic-v0"
             && (findFactoryPreset(parsedId) == nullptr || parsedChain.presetId != parsedId)))
     {
-        error = "Factory preset ID does not match the stored chain.";
+        error = "Factory preset ID does not match the stored chain (presetId='" + parsedId
+            + "', chainPresetId='" + parsedChain.presetId + "').";
         return false;
     }
     presetId = parsedId;
