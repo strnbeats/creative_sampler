@@ -115,6 +115,21 @@ public:
                 for (std::size_t index = 0; index < fx::factoryPresets().size(); ++index)
                 {
                     const auto& preset = fx::factoryPresets()[index];
+                    const auto factoryTree = fx::toFactoryPresetValueTree(preset.id, preset.chain);
+                    auto factoryXml = factoryTree.createXml();
+                    expect(factoryXml != nullptr, "Factory preset ValueTree must serialize to XML.");
+                    if (factoryXml != nullptr)
+                    {
+                        const auto decodedFactoryTree = juce::ValueTree::fromXml(*factoryXml);
+                        std::string decodedId, decodeError;
+                        fx::ChainState decodedChain;
+                        expect(fx::fromFactoryPresetValueTree(decodedFactoryTree, decodedId,
+                            decodedChain, decodeError),
+                            "Factory ValueTree/XML round-trip failed: " + juce::String::fromUTF8(decodeError.c_str()));
+                        expectEquals(juce::String(decodedId.c_str()), juce::String(preset.id.c_str()));
+                        expect(fx::toValueTree(decodedChain).isEquivalentTo(fx::toValueTree(preset.chain)),
+                            "Factory ValueTree/XML round-trip changed the executable chain.");
+                    }
                     juce::MemoryBlock original;
                     source.getStateInformation(original);
                     auto xml = juce::AudioProcessor::getXmlFromBinary(
@@ -138,6 +153,34 @@ public:
                     auto stateXml = tree.createXml();
                     juce::MemoryBlock saved;
                     if (stateXml != nullptr) juce::AudioProcessor::copyXmlToBinary(*stateXml, saved);
+                    expect(stateXml != nullptr && saved.getSize() > 0,
+                        "Project state must serialize before factory preset restoration.");
+                    if (stateXml != nullptr && saved.getSize() > 0)
+                    {
+                        const auto decodedProjectTree = juce::ValueTree::fromXml(*stateXml);
+                        std::string decodedId, decodeError;
+                        fx::ChainState decodedChain;
+                        expect(fx::fromFactoryPresetValueTree(
+                            decodedProjectTree.getChildWithName("FX_FACTORY_STATE"), decodedId,
+                            decodedChain, decodeError),
+                            "Project XML round-trip failed: " + juce::String::fromUTF8(decodeError.c_str()));
+                        expect(fx::toValueTree(decodedChain).isEquivalentTo(fx::toValueTree(preset.chain)),
+                            "Project XML round-trip changed the executable factory chain.");
+
+                        auto binaryDecodedXml = juce::AudioProcessor::getXmlFromBinary(
+                            saved.getData(), static_cast<int>(saved.getSize()));
+                        expect(binaryDecodedXml != nullptr, "JUCE binary state must decode to XML.");
+                        if (binaryDecodedXml != nullptr)
+                        {
+                            const auto decodedBinaryTree = juce::ValueTree::fromXml(*binaryDecodedXml);
+                            expect(fx::fromFactoryPresetValueTree(
+                                decodedBinaryTree.getChildWithName("FX_FACTORY_STATE"), decodedId,
+                                decodedChain, decodeError),
+                                "JUCE binary round-trip failed: " + juce::String::fromUTF8(decodeError.c_str()));
+                            expect(fx::toValueTree(decodedChain).isEquivalentTo(fx::toValueTree(preset.chain)),
+                                "JUCE binary round-trip changed the executable factory chain.");
+                        }
+                    }
                     CreativeSamplerAudioProcessor restored;
                     restored.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
                     const auto display = restored.factoryMacroDisplaySnapshot();
