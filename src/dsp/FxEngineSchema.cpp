@@ -145,7 +145,7 @@ const EffectSpec* findEffect(const std::string& id) noexcept
 Validation validate(const ChainState& state, bool requireImplementedProcessors)
 {
     Validation result;
-    auto issue = [&result](const char* code, const std::string& node, const char* detail)
+    auto issue = [&result](const char* code, const std::string& node, const std::string& detail)
     {
         result.issues.push_back({ code, node, detail });
     };
@@ -214,7 +214,8 @@ Validation validate(const ChainState& state, bool requireImplementedProcessors)
             if (std::none_of(node.parameters.begin(), node.parameters.end(),
                     [&spec](const auto& value) { return value.id == spec.id; }))
             {
-                issue("missing-parameter", node.nodeId, "Node is missing a parameter declared by its effect.");
+                issue("missing-parameter", node.nodeId,
+                      "Node is missing declared parameter '" + spec.id + "'.");
                 break;
             }
     }

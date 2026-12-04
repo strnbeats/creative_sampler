@@ -288,7 +288,10 @@ bool fromFactoryPresetValueTree(const juce::ValueTree& tree, std::string& preset
         if (!chainValid)
         {
             if (!validation.issues.empty())
-                error = validation.issues.front().code + ": " + validation.issues.front().detail;
+            {
+                const auto& issue = validation.issues.front();
+                error = issue.code + " at node '" + issue.nodeId + "': " + issue.detail;
+            }
             else
                 error = "Factory preset chain tree is missing or malformed.";
         }
