@@ -232,6 +232,12 @@ if (BUILD_TESTING)
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags
     )
+    if (WIN32)
+        # The plug-in's WebView2 dependency is private to CreativeSampler.
+        # This test executable also compiles JUCE's WebView-enabled modules,
+        # so it must link the SDK interface target directly.
+        target_link_libraries(Fx7PluginStateTests PRIVATE juce::juce_webview2)
+    endif()
     add_test(NAME Fx7PluginEnvelopeStateTests COMMAND Fx7PluginStateTests)
 endif()
 
