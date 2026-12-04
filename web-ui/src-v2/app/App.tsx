@@ -267,7 +267,9 @@ function SliceKeyboard({ slices, sampleRate, activeVoices }: {
       const assigned = slot.slices.length;
       return <button key={note} type="button"
         className={`slice-key ${assigned ? 'is-mapped' : 'is-empty'} ${activeVoices.includes(note) ? 'is-playing' : ''}`}
+        data-midi-note={note} data-slice-id={slice?.id ?? undefined}
         disabled={!assigned}
+        aria-pressed={assigned ? activeVoices.includes(note) : undefined}
         aria-label={assigned ? `MIDI ${note} plays ${assigned} assigned ${assigned === 1 ? 'slice' : 'slices'}${slice ? `, beginning with slice ${mapped.index + 1}, ${((slice.endSample - slice.startSample) / sampleRate * 1000).toFixed(0)} milliseconds` : ''}` : `MIDI ${note}, no slice assigned`}
         onPointerDown={event => { if (!assigned) return; event.currentTarget.setPointerCapture(event.pointerId); trigger(note, 'on'); }}
         onPointerUp={() => assigned && trigger(note, 'off')}

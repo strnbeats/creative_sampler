@@ -1,7 +1,9 @@
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/import/AudioImportService.h"
+#include "../src/dsp/FxFactoryPresets.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -101,6 +103,93 @@ public:
                 expectEquals(migrated.sustainLevel, 1.0f);
                 expectEquals(migrated.releaseSeconds, 0.0f);
             }
+        }
+
+        beginTest("Factory preset ID and macro values round-trip for every factory preset");
+        {
+            CreativeSamplerAudioProcessor source;
+            auto* choice = dynamic_cast<juce::RangedAudioParameter*>(
+                source.parameterState().getParameter("fx_preset"));
+            expect(choice != nullptr);
+            if (choice != nullptr)
+                for (std::size_t index = 0; index < fx::factoryPresets().size(); ++index)
+                {
+                    const auto& preset = fx::factoryPresets()[index];
+                    juce::MemoryBlock original;
+                    source.getStateInformation(original);
+                    auto xml = juce::AudioProcessor::getXmlFromBinary(
+                        original.getData(), static_cast<int>(original.getSize()));
+                    expect(xml != nullptr);
+                    if (xml == nullptr) continue;
+                    auto tree = juce::ValueTree::fromXml(*xml);
+                    if (auto old = tree.getChildWithName("FX_FACTORY_STATE"); old.isValid())
+                        tree.removeChild(old, nullptr);
+                    tree.addChild(fx::toFactoryPresetValueTree(preset.id, preset.chain), -1, nullptr);
+                    if (auto node = tree.getChildWithProperty("id", "fx_preset"); node.isValid())
+                        node.setProperty("value", static_cast<float>(index + 1), nullptr);
+                    std::array<float, 6> expected {};
+                    for (std::size_t slot = 0; slot < expected.size(); ++slot)
+                    {
+                        expected[slot] = static_cast<float>((index + slot + 1) % 10) / 10.0f;
+                        if (auto node = tree.getChildWithProperty("id",
+                                "fx_macro_" + juce::String(static_cast<int>(slot + 1))); node.isValid())
+                            node.setProperty("value", expected[slot], nullptr);
+                    }
+                    auto stateXml = tree.createXml();
+                    juce::MemoryBlock saved;
+                    if (stateXml != nullptr) juce::AudioProcessor::copyXmlToBinary(*stateXml, saved);
+                    CreativeSamplerAudioProcessor restored;
+                    restored.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+                    const auto display = restored.factoryMacroDisplaySnapshot();
+                    expectEquals(juce::String(display.presetId.c_str()), juce::String(preset.id.c_str()));
+                    expectEquals(juce::String(display.presetName.c_str()), juce::String(preset.name.c_str()));
+                    auto* restoredChoice = dynamic_cast<juce::RangedAudioParameter*>(
+                        restored.parameterState().getParameter("fx_preset"));
+                    const auto* restoredRawChoice = restored.parameterState().getRawParameterValue("fx_preset");
+                    expect(restoredChoice != nullptr && restoredRawChoice != nullptr);
+                    if (restoredChoice != nullptr && restoredRawChoice != nullptr)
+                        expectEquals(static_cast<int>(std::lround(
+                            restoredRawChoice->load(std::memory_order_relaxed))),
+                            static_cast<int>(index + 1));
+                    for (std::size_t slot = 0; slot < expected.size(); ++slot)
+                        expectWithinAbsoluteError(static_cast<float>(display.macros[slot].value),
+                                                  expected[slot], 0.001f);
+                    juce::MemoryBlock savedAgain;
+                    restored.getStateInformation(savedAgain);
+                    auto restoredXml = juce::AudioProcessor::getXmlFromBinary(
+                        savedAgain.getData(), static_cast<int>(savedAgain.getSize()));
+                    expect(restoredXml != nullptr);
+                    if (restoredXml != nullptr)
+                    {
+                        const auto restoredTree = juce::ValueTree::fromXml(*restoredXml);
+                        std::string id, error;
+                        fx::ChainState chain;
+                        expect(fx::fromFactoryPresetValueTree(restoredTree.getChildWithName("FX_FACTORY_STATE"),
+                            id, chain, error), juce::String::fromUTF8(error.c_str()));
+                        expectEquals(juce::String(id.c_str()), juce::String(preset.id.c_str()));
+                        expectEquals(static_cast<int>(chain.nodes.size()),
+                                     static_cast<int>(preset.chain.nodes.size()));
+                        for (std::size_t nodeIndex = 0; nodeIndex < chain.nodes.size(); ++nodeIndex)
+                        {
+                            const auto& actual = chain.nodes[nodeIndex];
+                            const auto& expectedNode = preset.chain.nodes[nodeIndex];
+                            expect(actual.nodeId == expectedNode.nodeId);
+                            expect(actual.effectType == expectedNode.effectType);
+                            expect(actual.enabled == expectedNode.enabled);
+                            expectWithinAbsoluteError(actual.mix, expectedNode.mix, 1.0e-9);
+                            expectEquals(static_cast<int>(actual.parameters.size()),
+                                         static_cast<int>(expectedNode.parameters.size()));
+                            for (std::size_t parameterIndex = 0;
+                                 parameterIndex < std::min(actual.parameters.size(), expectedNode.parameters.size());
+                                 ++parameterIndex)
+                            {
+                                expect(actual.parameters[parameterIndex].id == expectedNode.parameters[parameterIndex].id);
+                                expectWithinAbsoluteError(actual.parameters[parameterIndex].value,
+                                    expectedNode.parameters[parameterIndex].value, 1.0e-9);
+                            }
+                        }
+                    }
+                }
         }
 
         beginTest("Embedded PCM decoder and independent slice state validate serialized content");

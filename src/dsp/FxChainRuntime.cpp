@@ -53,6 +53,31 @@ bool FxChainSnapshot::process(juce::AudioBuffer<float>& buffer,
         || buffer.getNumSamples() > maximumFrames)
         return false;
 
+    const auto allFactoryMacrosAtZero = macroBindingCount > 0
+        && std::all_of(macroValues.begin(), macroValues.end(), [](double value)
+        {
+            return std::isfinite(value) && value <= 0.0;
+        });
+    if (allFactoryMacrosAtZero)
+    {
+        // Keep the factory chain's state moving toward silence while its wet
+        // output is suppressed. This gives exact dry output at zero and lets
+        // delay/reverb/granular buffers drain, without allocating or clearing
+        // potentially large DSP buffers on the audio thread.
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            dryScratch.copyFrom(channel, 0, buffer, channel, 0, buffer.getNumSamples());
+        buffer.clear();
+        for (auto& node : nodes)
+        {
+            node.parameters = node.baseParameters;
+            node.processor->process(buffer, node.parameters);
+            buffer.clear(); // discard each node's tail before it reaches the next node
+        }
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            buffer.copyFrom(channel, 0, dryScratch, channel, 0, buffer.getNumSamples());
+        return true;
+    }
+
     for (auto& node : nodes)
     {
         node.parameters = node.baseParameters;

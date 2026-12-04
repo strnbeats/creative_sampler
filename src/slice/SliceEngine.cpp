@@ -32,6 +32,10 @@ bool SliceEngine::setSample(std::uint64_t sampleId, std::int64_t sampleCount)
     sourceSampleId = sampleId;
     sourceSampleCount = sampleCount;
     sliceList.clear();
+    // A new sample starts a new workspace mapping. Reusing the previous
+    // sample's monotonically increasing IDs shifted the deterministic MIDI
+    // note assignment after repeated imports.
+    nextSliceId = 1;
     if (sampleCount >= minimumLength)
     {
         const auto id = allocateId();

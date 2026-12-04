@@ -1,8 +1,10 @@
 #include "../src/dsp/FxChainRuntime.h"
+#include "../src/dsp/FxFactoryPresets.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <initializer_list>
 
 void fxTestBeginAllocationTracking() noexcept;
@@ -183,6 +185,67 @@ public:
                 expectEquals(static_cast<int>(fxTestAllocationCount()), 0);
                 expectEquals(static_cast<int>(highRuntime.activeRevision()), 2);
                 highRuntime.reclaimRetired();
+            }
+        }
+
+        beginTest("All six zero factory macros produce bit-identical dry audio and suppress tails");
+        {
+            for (const auto sampleRate : { 44100.0, 48000.0, 96000.0 })
+            for (const auto& preset : fx::factoryPresets())
+            {
+                std::string error;
+                auto prepared = fx::dsp::FxChainRuntime::prepareSnapshot(
+                    preset.chain, sampleRate, 2, 128, 1, error, &preset);
+                expect(prepared != nullptr, juce::String(preset.name.c_str()) + ": "
+                    + juce::String::fromUTF8(error.c_str()));
+                if (prepared == nullptr) continue;
+                fx::dsp::FxChainRuntime runtime;
+                expect(runtime.prepare(sampleRate, 2, 128));
+                expect(runtime.publish(std::move(prepared)));
+
+                for (const auto channels : { 1, 2 })
+                {
+                    juce::AudioBuffer<float> block(channels, 128);
+                    juce::AudioBuffer<float> expected(channels, 128);
+                    for (int channel = 0; channel < channels; ++channel)
+                        for (int frame = 0; frame < 128; ++frame)
+                        {
+                            const auto value = static_cast<float>(std::sin((frame + channel * 7) * .083) * .61);
+                            block.setSample(channel, frame, value);
+                            expected.setSample(channel, frame, value);
+                        }
+                    fxTestBeginAllocationTracking();
+                    runtime.process(block, {}, {});
+                    fxTestEndAllocationTracking();
+                    expectEquals(static_cast<int>(fxTestAllocationCount()), 0,
+                                 "All-zero factory processing must not allocate in the callback.");
+                    bool exact = true;
+                    for (int channel = 0; channel < channels; ++channel)
+                        exact = exact && std::memcmp(block.getReadPointer(channel),
+                            expected.getReadPointer(channel), sizeof(float) * 128) == 0;
+                    expect(exact, juce::String(preset.name.c_str()) + " must be exactly dry at all-zero macros.");
+                    expect(finite(block));
+                }
+
+                juce::AudioBuffer<float> transition(2, 128);
+                for (int frame = 0; frame < transition.getNumSamples(); ++frame)
+                {
+                    const auto impulse = frame == 0 ? 0.8f : 0.0f;
+                    transition.setSample(0, frame, impulse);
+                    transition.setSample(1, frame, impulse);
+                }
+                fx::MacroValues active {};
+                for (std::size_t slot = 0; slot < active.size(); ++slot)
+                    active[slot] = preset.macros[slot].initialValue;
+                runtime.process(transition, {}, active);
+                for (int blockIndex = 0; blockIndex < 16; ++blockIndex)
+                {
+                    transition.clear();
+                    runtime.process(transition, {}, {});
+                    expect(transition.getMagnitude(0, 0, transition.getNumSamples()) == 0.0f);
+                    expect(transition.getMagnitude(1, 0, transition.getNumSamples()) == 0.0f);
+                }
+                runtime.reclaimRetired();
             }
         }
 

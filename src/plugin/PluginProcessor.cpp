@@ -23,6 +23,18 @@ int factoryChoiceForPreset(const std::string& id)
     return -1;
 }
 
+int currentFactoryChoice(const juce::AudioProcessorValueTreeState& state,
+                         const std::atomic<float>* rawValue) noexcept
+{
+    if (rawValue == nullptr)
+        return 0;
+    auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(state.getParameter("fx_preset"));
+    if (parameter == nullptr)
+        return 0;
+    // APVTS exposes its denormalised choice index through the raw value.
+    return static_cast<int>(std::lround(rawValue->load(std::memory_order_relaxed)));
+}
+
 juce::ValueTree serializeSlicePlan(const juce::Identifier& type, const SliceEngine& engine)
 {
     juce::ValueTree plan(type);
@@ -194,8 +206,7 @@ void CreativeSamplerAudioProcessor::prepareToPlay(double sampleRate, int samples
             getTotalNumOutputChannels(), std::max(1, samplesPerBlock), 1, error, definition);
         fxRuntimePrepared = initial != nullptr && fxChainRuntime.publish(std::move(initial));
         activeFactoryRevision = fxRuntimePrepared ? 1 : 0;
-        const auto requestedChoice = fxPresetParameter != nullptr
-            ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+        const auto requestedChoice = currentFactoryChoice(parameters, fxPresetParameter);
         if (fxRuntimePrepared && requestedChoice != lastAppliedFactoryChoice)
             (void) activateFactoryPreset(requestedChoice, error);
         publishedFxLatency = -1;
@@ -411,10 +422,9 @@ void CreativeSamplerAudioProcessor::getStateInformation(juce::MemoryBlock& desti
         sampleState.setProperty("storageMode", "none", nullptr);
     samplerState.addChild(sampleState, -1, nullptr);
     state.addChild(samplerState, -1, nullptr);
-    if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+    if (parameters.getParameter("fx_preset") != nullptr)
         if (auto presetValue = state.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
-            presetValue.setProperty("value", presetParameter->convertTo0to1(
-                static_cast<float>(lastAppliedFactoryChoice)), nullptr);
+            presetValue.setProperty("value", static_cast<float>(lastAppliedFactoryChoice), nullptr);
     if (auto xml = state.createXml())
     {
         xml->setAttribute("workspaceMode", workspaceSlices.mode() == WorkspaceMode::advanced
@@ -492,10 +502,9 @@ void CreativeSamplerAudioProcessor::setStateInformation(const void* data, int si
         failRestore("the saved factory preset is unknown.");
         return;
     }
-    if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+    if (parameters.getParameter("fx_preset") != nullptr)
         if (auto presetValue = restoredState.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
-            presetValue.setProperty("value", presetParameter->convertTo0to1(
-                static_cast<float>(restoredChoice)), nullptr);
+            presetValue.setProperty("value", static_cast<float>(restoredChoice), nullptr);
 
     auto restoredSliceChain = fx::ChainState {};
     const auto sliceFxTree = restoredState.getChildWithName("SLICE_FX_STATE");
@@ -849,8 +858,7 @@ FxMacroDisplaySnapshot CreativeSamplerAudioProcessor::factoryMacroDisplaySnapsho
     FxMacroDisplaySnapshot result;
     result.presetId = activeFactoryPresetId;
     result.revision = activeFactoryRevision;
-    const auto requestedChoice = fxPresetParameter != nullptr
-        ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+    const auto requestedChoice = currentFactoryChoice(parameters, fxPresetParameter);
     result.pending = pendingFactoryChoice >= 0 || requestedChoice != lastAppliedFactoryChoice;
     result.error = factoryPresetError;
     if (const auto* preset = fx::findFactoryPreset(activeFactoryPresetId))
@@ -978,8 +986,7 @@ void CreativeSamplerAudioProcessor::pollFactoryPreset()
         std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
         auto completion = factoryFxWorker.get();
         pendingFactoryChoice = -1;
-        const auto requested = fxPresetParameter != nullptr
-            ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+        const auto requested = currentFactoryChoice(parameters, fxPresetParameter);
         if (completion.choiceIndex == requested && completion.snapshot != nullptr)
         {
             std::array<float, 6> previousMacroValues {};
@@ -1024,8 +1031,7 @@ void CreativeSamplerAudioProcessor::pollFactoryPreset()
                     static_cast<float>(lastAppliedFactoryChoice)));
         }
     }
-    const auto requestedChoice = fxPresetParameter != nullptr
-        ? static_cast<int>(std::lround(fxPresetParameter->load(std::memory_order_relaxed))) : 0;
+    const auto requestedChoice = currentFactoryChoice(parameters, fxPresetParameter);
     if (factoryFxWorker.valid() || requestedChoice == lastAppliedFactoryChoice
         || requestedChoice == pendingFactoryChoice)
         return;

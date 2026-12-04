@@ -61,7 +61,7 @@ button { cursor: pointer; }
 .sample-ident i, .selection-name i { display: inline-block; width: 3px; height: 3px; margin: 0 7px 2px; border-radius: 50%; background: currentColor; }
 .auto-slicing-status { max-width: min(420px, 42vw); white-space: normal; text-align: right; }
 .auto-slicing-status.is-failed, .auto-slicing-status.is-fallback, .auto-slicing-status.is-preserved { color: #8d3e2b; }
-.advanced-workspace { min-height: 0; display: grid; grid-template-rows: auto minmax(180px, 1fr) auto; gap: 0; }
+.advanced-workspace { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(180px, 1fr) auto; gap: 0; }
 .advanced-bottom { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(220px, .85fr); gap: 18px; align-items: start; }
 .slice-edit-tools { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 0; }
 .slice-edit-tools > div:first-child p { color: #806654; font: 9px var(--mono); letter-spacing: .08em; }
@@ -85,18 +85,25 @@ button { cursor: pointer; }
 .basic-performance-top .factory-fx-footnote { margin-top: 3px; }
 .basic-slice-status { align-self: center; color: #766454; font: 10px var(--mono); text-align: center; }
 .basic-slice-status.is-failed, .basic-slice-status.is-fallback, .basic-slice-status.is-preserved { color: #8d3e2b; }
-.slice-keyboard { min-width: 0; padding: 8px 10px 10px; background: linear-gradient(145deg, #403027, #261e19); color: #ead7c5; border-top: 1px solid #93684d; box-shadow: inset 0 2px 6px #160e0a70; }
-.slice-keyboard-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; color: #d3a68a; font: 9px var(--mono); letter-spacing: .08em; }
+.slice-keyboard { min-width: 0; position: relative; overflow: hidden; padding: 10px 14px 13px; background: radial-gradient(ellipse at 50% 0%, #594032, #30231c 72%); color: #ead7c5; border-top: 1px solid #b17a57; box-shadow: inset 0 3px 12px #160e0a78; }
+.slice-keyboard::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, #e0ad83, transparent); opacity: .65; }
+.slice-keyboard-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 9px; color: #e1b18f; font: 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
 .slice-keyboard-heading div { display: flex; align-items: baseline; gap: 12px; }
-.slice-keyboard-heading small { color: #bca391; font-size: 8px; letter-spacing: 0; }
-.slice-keyboard-keys { display: grid; grid-auto-columns: minmax(24px, 1fr); grid-auto-flow: column; gap: clamp(2px, .45vw, 6px); overflow-x: auto; }
-.slice-key { min-width: 0; height: clamp(47px, 7.3vh, 68px); display: grid; align-content: space-between; justify-items: center; padding: 5px 2px 4px; border: 1px solid #665244; background: linear-gradient(160deg, #32271f, #241d18); color: #806c5d; touch-action: none; }
-.slice-key.is-mapped { border-color: #9c7355; background: linear-gradient(155deg, #76543d, #473126 72%); color: #f0d7c1; box-shadow: inset 0 1px #e6b99030, 0 2px 3px #160f0c; }
-.slice-key.is-playing { border-color: #e4a775; background: linear-gradient(150deg, #bd7548, #70412c); color: #fff1df; box-shadow: 0 0 12px #c46b3c70, inset 0 1px #ffe4c5; }
-.slice-key:disabled { cursor: default; opacity: .46; }
-.slice-key strong { font: 9px var(--mono); }
-.slice-key span { font: 11px Georgia, serif; }
-.slice-key small { color: #e3b792; font: 9px var(--mono); }
+.slice-keyboard-heading small { color: #c5a58e; font-size: 8px; letter-spacing: 0; text-transform: none; }
+.slice-keyboard-keys { display: flex; align-items: stretch; gap: clamp(6px, .8vw, 12px); min-width: 0; overflow-x: auto; padding: 3px 2px 8px; scrollbar-color: #93644a #30231c; }
+.slice-key { --pad-edge: #795944; --pad-glint: #e9c7a2; flex: 1 0 clamp(58px, 7.4vw, 96px); min-width: 0; max-width: 138px; height: clamp(68px, 10vh, 104px); position: relative; display: grid; grid-template-rows: 1fr auto auto; justify-items: start; align-content: end; gap: 2px; padding: 11px 12px 9px; overflow: hidden; border: 1px solid var(--pad-edge); border-radius: 17px 10px 15px 9px; background: linear-gradient(153deg, #76513a 0%, #4a3327 56%, #34241d 100%); color: #f0d7c1; box-shadow: inset 0 1px #f4d9b540, inset 0 -7px 12px #1a110d66, 0 5px 9px #160e0b66; text-align: left; touch-action: none; transition: transform 90ms ease, filter 120ms ease, box-shadow 120ms ease; }
+.slice-key:nth-child(3n + 2) { border-radius: 10px 19px 9px 16px; transform: translateY(3px); }
+.slice-key:nth-child(4n) { border-radius: 20px 11px 18px 8px; }
+.slice-key::before { content: ""; position: absolute; width: 34px; height: 34px; right: -7px; top: -9px; border: 1px solid #e8bc9277; border-radius: 54% 46% 62% 38%; transform: rotate(28deg); box-shadow: 0 0 0 5px #d49b6a14, 0 0 0 10px #d49b6a0a; }
+.slice-key::after { content: ""; position: absolute; inset: 4px; border: 1px solid #f3d9bd22; border-radius: inherit; pointer-events: none; }
+.slice-key.is-empty { --pad-edge: #55453a; background: linear-gradient(150deg, #302721, #241d18); color: #76695f; box-shadow: inset 0 1px #c8a88d12, inset 0 -6px 12px #130e0b50; }
+.slice-key.is-empty::before { opacity: .18; }
+.slice-key.is-playing { --pad-edge: #f1bd8e; --pad-glint: #fff0d6; transform: translateY(-2px); filter: brightness(1.24); background: linear-gradient(150deg, #d08a59, #875035 60%, #563321); color: #fff4e6; box-shadow: 0 0 17px #e59a6477, inset 0 1px #fff0d6bb, inset 0 -8px 13px #512d1d77; }
+.slice-key:active:not(:disabled) { transform: translateY(2px) scale(.985); filter: brightness(1.12); }
+.slice-key:disabled { cursor: default; }
+.slice-key strong { z-index: 1; align-self: start; color: #ffdfbf; font: 10px var(--mono); letter-spacing: .06em; }
+.slice-key span { z-index: 1; font: 17px Georgia, serif; }
+.slice-key small { z-index: 1; color: #e3b792; font: 9px var(--mono); }
 .basic-envelope { min-width: 160px; align-self: start; position: relative; z-index: 4; }
 .basic-envelope summary { min-height: 42px; display: flex; align-items: center; gap: 14px; padding: 0 12px; border: 1px solid #987254; background: linear-gradient(145deg, #f8f2e8, #e8ddce); color: #50392a; cursor: pointer; font: 10px var(--mono); letter-spacing: .08em; list-style: none; }
 .basic-envelope summary::-webkit-details-marker { display: none; }
@@ -310,7 +317,7 @@ button { cursor: pointer; }
 .micro-length { color: #ffe1bc; }
 .transient-readout { flex: none; display: flex; gap: 6px; align-items: center; color: #deba9b; }
 .cluster-key { display: inline-block; width: 5px; height: 8px; border-inline: 1px solid #efc397; }
-.cut-index { display: grid; max-height: 87px; overflow: auto; grid-template-columns: repeat(auto-fit, minmax(25px, 1fr)); gap: 2px; margin-bottom: 6px; }
+.cut-index { min-width: 0; display: grid; max-height: 87px; overflow: auto; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; margin-bottom: 6px; }
 .cut-index button { min-width: 0; height: 27px; padding: 0; border: 1px solid #a1775c65; background: #24191186; color: #e5c8b4; font: 10px var(--mono); }
 .cut-index button:hover, .cut-index button.is-linked { border-color: #dc9c73; }
 .cut-index button[aria-pressed="true"] { background: #e4ad87; color: #2a1b13; border-color: #f4c6a5; font-weight: 700; }
@@ -423,12 +430,12 @@ button { cursor: pointer; }
   .basic-performance-top .organic-macro-targets, .basic-performance-top .factory-fx-footnote { display: none; }
   .basic-envelope { min-width: 82px; }
   .basic-envelope summary { min-height: 31px; padding: 0 5px; display: grid; gap: 0; font-size: 8px; }
-  .slice-keyboard { padding: 5px; }
-  .slice-keyboard-heading { margin-bottom: 4px; font-size: 8px; }
+  .slice-keyboard { padding: 6px 7px 8px; }
+  .slice-keyboard-heading { margin-bottom: 5px; font-size: 8px; }
   .slice-keyboard-heading div { display: grid; gap: 1px; }
-  .slice-key { height: 44px; padding: 3px 1px; }
+  .slice-key { flex-basis: 57px; height: 62px; padding: 8px 7px 7px; border-radius: 13px 8px 12px 7px; }
   .slice-key strong, .slice-key small { font-size: 7px; }
-  .slice-key span { font-size: 8px; }
+  .slice-key span { font-size: 13px; }
   .kit-stage { padding: 12px; }
   .kit-pad { min-height: 56px; padding: 5px; }
   .fx-panel { padding: 11px; }

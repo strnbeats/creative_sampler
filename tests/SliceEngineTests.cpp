@@ -46,7 +46,7 @@ public:
             }
         }
 
-        beginTest("Sample binding creates one bounded slice and changes identity safely");
+        beginTest("Sample binding starts a clean deterministic slice and MIDI assignment sequence");
         {
             SliceEngine engine;
             expect(engine.isValid());
@@ -57,10 +57,16 @@ public:
             expect(engine.slices().front().startSample == 0);
             expect(engine.slices().front().endSample == 4096);
             const auto oldId = engine.slices().front().id;
+            expect(engine.splitSlice(oldId, 2048).has_value());
+            expect(engine.slices().size() == 2);
             expect(engine.setSample(102, 4096));
             expect(engine.sampleId() == 102);
             expect(engine.slices().size() == 1);
-            expect(engine.slices().front().id != oldId);
+            expect(engine.slices().front().id == oldId);
+            expect(engine.slices().front().midiNote == 60);
+            const auto secondSampleSlice = engine.splitSlice(oldId, 2048);
+            expect(secondSampleSlice.has_value());
+            expect(secondSampleSlice && engine.find(*secondSampleSlice)->midiNote == 61);
             expect(engine.isValid());
         }
 

@@ -50,6 +50,16 @@ public:
         expect(state.basic().slices().size() == 1 && state.advanced().slices().size() == 1);
         expect(state.basic().slices().front().endSample == 9000);
         expect(state.advanced().slices().front().endSample == 9000);
+
+        beginTest("New sample resets the slice ID to MIDI mapping used by a clean workspace");
+        expect(state.basic().splitSlice(state.basic().slices().front().id, 4500).has_value());
+        expect(state.bindSample(7103, 15000));
+        expect(state.basic().slices().size() == 1 && state.advanced().slices().size() == 1);
+        expect(state.basic().slices().front().id == 1 && state.advanced().slices().front().id == 1);
+        expect(state.basic().slices().front().midiNote == 60);
+        expect(state.advanced().slices().front().midiNote == 60);
+        expect(state.basic().splitSlice(1, 7500).has_value());
+        expect(state.basic().slices()[1].id == 2 && state.basic().slices()[1].midiNote == 61);
     }
 };
 }
