@@ -23,6 +23,9 @@ class AudioImporter final
 public:
     AudioImportResult load(const juce::File& file,
                            const std::function<bool()>& shouldCancel = {}) const;
+    AudioImportResult loadEmbedded(const SampleMetadata& metadata, const juce::String& base64Pcm,
+                                   const std::function<bool()>& shouldCancel = {}) const;
+    static bool supportsFileExtension(const juce::String& extension);
 };
 
 // Serial background importer. Results are delivered on JUCE's message thread.
@@ -35,6 +38,8 @@ public:
     ~AudioImportService() override;
 
     void loadAsync(const juce::File& file);
+    void loadEmbeddedAsync(SampleMetadata metadata, juce::String base64Pcm);
+    void cancelPending();
     void shutdown();
 
 private:

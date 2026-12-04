@@ -482,6 +482,30 @@ public:
             engine.reclaimRetired();
         }
 
+        beginTest("An explicit project restore clear retires the current sample safely");
+        {
+            SamplePlaybackEngine engine;
+            engine.prepare(48000.0);
+            engine.submitSample(makeSample(1, 48000, 48000.0, 0.6f));
+            juce::AudioBuffer<float> block(2, 512);
+            engine.process(block);
+            engine.play();
+            engine.process(block);
+            expect(std::abs(block.getSample(0, 400)) > 0.1f);
+            expect(engine.clearSample());
+            for (int i = 0; i < 4; ++i)
+                engine.process(block);
+            expect(!engine.isPlaying());
+            for (int channel = 0; channel < block.getNumChannels(); ++channel)
+                for (int frame = 0; frame < block.getNumSamples(); ++frame)
+                    expect(std::isfinite(block.getSample(channel, frame)));
+            engine.reclaimRetired();
+            engine.process(block);
+            for (int channel = 0; channel < block.getNumChannels(); ++channel)
+                for (int frame = 0; frame < block.getNumSamples(); ++frame)
+                    expectEquals(block.getSample(channel, frame), 0.0f);
+        }
+
         beginTest("Band-limited resampling preserves passband and suppresses aliased tones");
         {
             const auto expectedSineRms = 0.5 / std::sqrt(2.0);

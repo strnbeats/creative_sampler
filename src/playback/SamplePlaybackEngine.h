@@ -17,6 +17,8 @@ public:
     void submitSample(std::unique_ptr<SampleStorage> sample) noexcept;
     // Copies/moves the shared handle on the caller thread; process() only sees an owner envelope pointer.
     bool submitSharedSample(SampleHandle sample) noexcept;
+    // Message-thread only. The audio thread retires the current sample safely.
+    bool clearSample() noexcept;
     void prepare(double outputSampleRate) noexcept;
     void play() noexcept;
     void stop() noexcept;

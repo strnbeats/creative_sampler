@@ -15,6 +15,8 @@ public:
     void paint(juce::Graphics& graphics) override;
     void resized() override;
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
@@ -27,6 +29,12 @@ private:
     juce::var webViewV2Transport(const juce::var& request) const;
     void publishUiV2Events();
     void loadWebUi();
+
+    class DropOverlay final : public juce::Component
+    {
+    public:
+        void paint(juce::Graphics& graphics) override;
+    };
 
     CreativeSamplerAudioProcessor& audioProcessor;
     juce::TextButton importButton { "IMPORT" };
@@ -44,6 +52,7 @@ private:
     juce::Label statusLabel;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<juce::WebBrowserComponent> webView;
+    DropOverlay dropOverlay;
     AnalysisResult cachedAnalysis;
     AnalysisResultStamp cachedAnalysisStamp;
     bool hasCachedAnalysisStamp = false;

@@ -54,6 +54,65 @@ bool SliceEngine::setSample(std::uint64_t sampleId, std::int64_t sampleCount)
     return true;
 }
 
+bool SliceEngine::restoreSerializedState(std::uint64_t sampleId, std::int64_t sampleCount,
+                                         std::span<const Slice> restoredSlices)
+{
+    if (sampleId == 0 || sampleCount <= 0 || restoredSlices.size() > 4096)
+        return false;
+
+    if (restoredSlices.empty())
+    {
+        if (sampleCount >= minimumLength)
+            return false;
+        sliceList.clear();
+        sourceSampleId = sampleId;
+        sourceSampleCount = sampleCount;
+        nextSliceId = 1;
+        ++stateRevision;
+        return true;
+    }
+
+    SliceId largestId = 0;
+    std::int64_t previousEnd = 0;
+    try
+    {
+        std::vector<Slice> staged;
+        staged.reserve(restoredSlices.size());
+        for (std::size_t index = 0; index < restoredSlices.size(); ++index)
+        {
+            const auto& slice = restoredSlices[index];
+            if (slice.id == 0 || slice.midiNote < 0 || slice.midiNote > 127
+                || !slice.parameters.isValid() || slice.startSample < 0
+                || slice.endSample <= slice.startSample || slice.endSample > sampleCount
+                || slice.endSample - slice.startSample < minimumLength
+                || (index == 0 && slice.startSample != 0)
+                || (index != 0 && slice.startSample != previousEnd))
+                return false;
+            for (const auto& earlier : staged)
+                if (earlier.id == slice.id)
+                    return false;
+            staged.push_back(slice);
+            previousEnd = slice.endSample;
+            largestId = std::max(largestId, slice.id);
+        }
+        if (staged.back().endSample != sampleCount)
+            return false;
+        if (largestId == std::numeric_limits<SliceId>::max())
+            return false;
+        sliceList.swap(staged);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
+
+    sourceSampleId = sampleId;
+    sourceSampleCount = sampleCount;
+    nextSliceId = largestId + 1;
+    ++stateRevision;
+    return true;
+}
+
 void SliceEngine::clear() noexcept
 {
     sourceSampleId = 0;

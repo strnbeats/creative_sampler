@@ -7,16 +7,133 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <new>
 
 namespace
 {
+constexpr juce::uint64 maximumEmbeddedPcmBytes = juce::uint64 { 48 } * 1024 * 1024;
+constexpr int maximumPluginStateBytes = 72 * 1024 * 1024;
+
 int factoryChoiceForPreset(const std::string& id)
 {
     if (id == "legacy-basic-v0") return 0;
     for (std::size_t i = 0; i < fx::factoryPresets().size(); ++i)
         if (id == fx::factoryPresets()[i].id) return static_cast<int>(i + 1);
     return -1;
+}
+
+juce::ValueTree serializeSlicePlan(const juce::Identifier& type, const SliceEngine& engine)
+{
+    juce::ValueTree plan(type);
+    plan.setProperty("sampleFrames", static_cast<juce::int64>(engine.sampleCount()), nullptr);
+    plan.setProperty("revision", static_cast<juce::int64>(engine.revision()), nullptr);
+    for (const auto& slice : engine.slices())
+    {
+        juce::ValueTree node("SLICE");
+        node.setProperty("id", juce::String(std::to_string(slice.id)), nullptr);
+        node.setProperty("start", static_cast<juce::int64>(slice.startSample), nullptr);
+        node.setProperty("end", static_cast<juce::int64>(slice.endSample), nullptr);
+        node.setProperty("midiNote", slice.midiNote, nullptr);
+        node.setProperty("volume", slice.parameters.volume, nullptr);
+        node.setProperty("pan", slice.parameters.pan, nullptr);
+        node.setProperty("pitchSemitones", slice.parameters.pitchSemitones, nullptr);
+        node.setProperty("attackSeconds", slice.parameters.envelope.attackSeconds, nullptr);
+        node.setProperty("decaySeconds", slice.parameters.envelope.decaySeconds, nullptr);
+        node.setProperty("sustainLevel", slice.parameters.envelope.sustainLevel, nullptr);
+        node.setProperty("releaseSeconds", slice.parameters.envelope.releaseSeconds, nullptr);
+        plan.addChild(node, -1, nullptr);
+    }
+    return plan;
+}
+
+bool parseUnsignedId(const juce::var& value, std::uint64_t& output)
+{
+    const auto text = value.toString().toStdString();
+    if (text.empty() || text.size() > 20)
+        return false;
+    char* end = nullptr;
+    const auto parsed = std::strtoull(text.c_str(), &end, 10);
+    if (end == text.c_str() || *end != '\0' || parsed == 0)
+        return false;
+    output = static_cast<std::uint64_t>(parsed);
+    return true;
+}
+
+bool parseSlicePlan(const juce::ValueTree& plan, std::int64_t sampleFrames,
+                    std::vector<Slice>& output)
+{
+    if (!plan.isValid() || sampleFrames <= 0 || plan.getNumChildren() > 4096)
+        return false;
+    if (static_cast<std::int64_t>(plan.getProperty("sampleFrames", -1)) != sampleFrames)
+        return false;
+    try
+    {
+        std::vector<Slice> staged;
+        staged.reserve(static_cast<std::size_t>(plan.getNumChildren()));
+        for (int i = 0; i < plan.getNumChildren(); ++i)
+        {
+            const auto node = plan.getChild(i);
+            if (!node.hasType("SLICE"))
+                return false;
+            Slice slice;
+            std::uint64_t id = 0;
+            if (!parseUnsignedId(node.getProperty("id"), id))
+                return false;
+            slice.id = id;
+            slice.startSample = static_cast<std::int64_t>(node.getProperty("start", -1));
+            slice.endSample = static_cast<std::int64_t>(node.getProperty("end", -1));
+            slice.midiNote = static_cast<int>(node.getProperty("midiNote", -1));
+            slice.parameters.volume = static_cast<float>(node.getProperty("volume", -1.0));
+            slice.parameters.pan = static_cast<float>(node.getProperty("pan", 2.0));
+            slice.parameters.pitchSemitones = static_cast<float>(node.getProperty("pitchSemitones", 100.0));
+            slice.parameters.envelope.attackSeconds = static_cast<float>(node.getProperty("attackSeconds", -1.0));
+            slice.parameters.envelope.decaySeconds = static_cast<float>(node.getProperty("decaySeconds", -1.0));
+            slice.parameters.envelope.sustainLevel = static_cast<float>(node.getProperty("sustainLevel", -1.0));
+            slice.parameters.envelope.releaseSeconds = static_cast<float>(node.getProperty("releaseSeconds", -1.0));
+            if (slice.startSample < 0 || slice.endSample <= slice.startSample
+                || slice.endSample > sampleFrames || !slice.parameters.isValid())
+                return false;
+            staged.push_back(slice);
+        }
+        output = std::move(staged);
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
+}
+
+bool writeEmbeddedPcm(const SampleStorage& sample, juce::String& encoded)
+{
+    const auto& audio = sample.audio();
+    const auto frames = audio.getNumSamples();
+    const auto channels = audio.getNumChannels();
+    if (frames <= 0 || channels < 1 || channels > 2)
+        return false;
+    const auto byteCount = static_cast<juce::uint64>(frames)
+        * static_cast<juce::uint64>(channels) * sizeof(float);
+    if (byteCount > maximumEmbeddedPcmBytes)
+        return false;
+    try
+    {
+        juce::MemoryOutputStream bytes;
+        for (int frame = 0; frame < frames; ++frame)
+            for (int channel = 0; channel < channels; ++channel)
+            {
+                const auto value = audio.getSample(channel, frame);
+                if (!std::isfinite(value))
+                    return false;
+                bytes.writeFloat(value);
+            }
+        encoded = bytes.getMemoryBlock().toBase64Encoding();
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
 }
 }
 
@@ -249,10 +366,51 @@ void CreativeSamplerAudioProcessor::getStateInformation(juce::MemoryBlock& desti
         state.removeChild(existing, nullptr);
     if (auto existing = state.getChildWithName("FX_FACTORY_STATE"); existing.isValid())
         state.removeChild(existing, nullptr);
+    if (auto existing = state.getChildWithName("SLICE_FX_STATE"); existing.isValid())
+        state.removeChild(existing, nullptr);
+    if (auto existing = state.getChildWithName("CREATIVE_SAMPLER_STATE"); existing.isValid())
+        state.removeChild(existing, nullptr);
     fx::ChainState chainState;
     if (fx::readLegacyBasicFx(state, chainState))
         state.addChild(fx::toValueTree(chainState), -1, nullptr);
     state.addChild(fx::toFactoryPresetValueTree(activeFactoryPresetId, activeFactoryChain), -1, nullptr);
+    if (!activeSliceFxConfig.nodes.empty())
+    {
+        juce::ValueTree sliceFxState("SLICE_FX_STATE");
+        sliceFxState.addChild(fx::toValueTree(activeSliceFxConfig), -1, nullptr);
+        state.addChild(sliceFxState, -1, nullptr);
+    }
+
+    juce::ValueTree samplerState("CREATIVE_SAMPLER_STATE");
+    samplerState.setProperty("schemaVersion", 1, nullptr);
+    samplerState.addChild(serializeSlicePlan("BASIC_SLICE_PLAN", workspaceSlices.basic()), -1, nullptr);
+    samplerState.addChild(serializeSlicePlan("ADVANCED_SLICE_PLAN", workspaceSlices.advanced()), -1, nullptr);
+    juce::ValueTree sampleState("SAMPLE_STORAGE");
+    sampleState.setProperty("present", currentSample != nullptr, nullptr);
+    if (currentSample != nullptr)
+    {
+        const auto& metadata = currentSample->metadata();
+        sampleState.setProperty("fileName", metadata.fileName, nullptr);
+        sampleState.setProperty("filePath", metadata.filePath, nullptr);
+        sampleState.setProperty("sampleRate", metadata.sampleRate, nullptr);
+        sampleState.setProperty("channels", metadata.channelCount, nullptr);
+        sampleState.setProperty("bitDepth", metadata.bitDepth, nullptr);
+        sampleState.setProperty("frames", metadata.sampleCount, nullptr);
+        juce::String embeddedPcm;
+        if (writeEmbeddedPcm(*currentSample, embeddedPcm))
+        {
+            sampleState.setProperty("storageMode", "embedded-f32", nullptr);
+            sampleState.setProperty("pcmBase64", embeddedPcm, nullptr);
+        }
+        else
+        {
+            sampleState.setProperty("storageMode", "external-reference", nullptr);
+        }
+    }
+    else
+        sampleState.setProperty("storageMode", "none", nullptr);
+    samplerState.addChild(sampleState, -1, nullptr);
+    state.addChild(samplerState, -1, nullptr);
     if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
         if (auto presetValue = state.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
             presetValue.setProperty("value", presetParameter->convertTo0to1(
@@ -267,72 +425,263 @@ void CreativeSamplerAudioProcessor::getStateInformation(juce::MemoryBlock& desti
 
 void CreativeSamplerAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary(data, sizeInBytes))
-        if (xml->hasTagName(parameters.state.getType()))
+    pendingPluginRestore.reset();
+    importService.cancelPending();
+    const auto failRestore = [this](const juce::String& reason)
+    {
+        currentImportStatusKind = ImportStatus::failed;
+        currentImportStatus = "Could not restore project state: " + reason;
+    };
+    if (data == nullptr || sizeInBytes <= 0 || sizeInBytes > maximumPluginStateBytes)
+    {
+        failRestore("the data is empty or exceeds the safe 72 MiB limit.");
+        return;
+    }
+    auto xml = getXmlFromBinary(data, sizeInBytes);
+    if (xml == nullptr || !xml->hasTagName(parameters.state.getType()))
+    {
+        failRestore("the serialized format is damaged or unsupported.");
+        return;
+    }
+
+    auto restoredState = juce::ValueTree::fromXml(*xml);
+    fx::ChainState chainState;
+    fx::Validation validation;
+    const auto schemaState = restoredState.getChildWithName("FX_ENGINE_STATE");
+    if (schemaState.isValid())
+    {
+        if (!fx::fromValueTree(schemaState, chainState, validation)
+            || !fx::validate(chainState, true).valid())
         {
-            auto restoredState = juce::ValueTree::fromXml(*xml);
-            fx::ChainState chainState;
-            fx::Validation validation;
-            const auto schemaState = restoredState.getChildWithName("FX_ENGINE_STATE");
-            if (schemaState.isValid())
+            failRestore("the saved global FX chain is invalid.");
+            return;
+        }
+        fx::ChainState legacyMirror;
+        if (!fx::readLegacyBasicFx(restoredState, legacyMirror)
+            || !fx::toValueTree(legacyMirror).isEquivalentTo(schemaState))
+        {
+            failRestore("the saved legacy FX mirror does not match the FX chain.");
+            return;
+        }
+    }
+    else
+    {
+        if (!fx::readLegacyBasicFx(restoredState, chainState))
+        {
+            failRestore("the legacy FX state is invalid.");
+            return;
+        }
+        restoredState.addChild(fx::toValueTree(chainState), -1, nullptr);
+    }
+    auto restoredFactoryId = std::string("legacy-basic-v0");
+    auto restoredFactoryChain = chainState;
+    const auto factoryState = restoredState.getChildWithName("FX_FACTORY_STATE");
+    if (factoryState.isValid())
+    {
+        std::string factoryStateError;
+        if (!fx::fromFactoryPresetValueTree(factoryState, restoredFactoryId,
+                restoredFactoryChain, factoryStateError))
+        {
+            failRestore("the saved factory preset is invalid.");
+            return;
+        }
+    }
+    const auto restoredChoice = factoryChoiceForPreset(restoredFactoryId);
+    if (restoredChoice < 0)
+    {
+        failRestore("the saved factory preset is unknown.");
+        return;
+    }
+    if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
+        if (auto presetValue = restoredState.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
+            presetValue.setProperty("value", presetParameter->convertTo0to1(
+                static_cast<float>(restoredChoice)), nullptr);
+
+    auto restoredSliceChain = fx::ChainState {};
+    const auto sliceFxTree = restoredState.getChildWithName("SLICE_FX_STATE");
+    if (sliceFxTree.isValid()
+        && (!fx::fromValueTree(sliceFxTree.getChildWithName("FX_ENGINE_STATE"), restoredSliceChain, validation)
+            || !fx::validate(restoredSliceChain, true).valid()))
+    {
+        failRestore("the saved slice FX chain is invalid.");
+        return;
+    }
+
+    const auto modeText = xml->getStringAttribute("workspaceMode", "basic");
+    const auto restoredMode = modeText == "advanced" ? WorkspaceMode::advanced : WorkspaceMode::basic;
+    const auto customState = restoredState.getChildWithName("CREATIVE_SAMPLER_STATE");
+    if (!customState.isValid())
+    {
+        // Legacy projects contain APVTS/FX only. Preserve their migration path.
+        workspaceSlices.setMode(restoredMode);
+        publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+        parameters.replaceState(restoredState);
+        {
+            std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+            if (fxRuntimePrepared)
             {
-                if (!fx::fromValueTree(schemaState, chainState, validation)
-                    || !fx::validate(chainState, true).valid())
-                    return;
-                fx::ChainState legacyMirror;
-                if (!fx::readLegacyBasicFx(restoredState, legacyMirror)
-                    || !fx::toValueTree(legacyMirror).isEquivalentTo(schemaState))
-                    return;
+                std::string restoreError;
+                queueFactoryChain(std::move(restoredFactoryChain), std::move(restoredFactoryId), restoredChoice,
+                                  false, restoreError);
+                if (!restoreError.empty()) factoryPresetError = std::move(restoreError);
             }
             else
             {
-                if (!fx::readLegacyBasicFx(restoredState, chainState))
-                    return;
-                restoredState.addChild(fx::toValueTree(chainState), -1, nullptr);
-            }
-            auto restoredFactoryId = std::string("legacy-basic-v0");
-            auto restoredFactoryChain = chainState;
-            const auto factoryState = restoredState.getChildWithName("FX_FACTORY_STATE");
-            if (factoryState.isValid())
-            {
-                std::string factoryStateError;
-                if (!fx::fromFactoryPresetValueTree(factoryState, restoredFactoryId,
-                        restoredFactoryChain, factoryStateError)) return;
-            }
-            const auto restoredChoice = factoryChoiceForPreset(restoredFactoryId);
-            if (restoredChoice < 0) return;
-            if (auto* presetParameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
-                if (auto presetValue = restoredState.getChildWithProperty("id", "fx_preset"); presetValue.isValid())
-                    presetValue.setProperty("value", presetParameter->convertTo0to1(
-                        static_cast<float>(restoredChoice)), nullptr);
-            const auto restoredMode = xml->getStringAttribute("workspaceMode", "basic");
-            workspaceSlices.setMode(restoredMode == "advanced"
-                ? WorkspaceMode::advanced : WorkspaceMode::basic);
-            publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
-            parameters.replaceState(restoredState);
-            {
-                std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
-                if (fxRuntimePrepared)
-                {
-                    std::string restoreError;
-                    queueFactoryChain(std::move(restoredFactoryChain), std::move(restoredFactoryId), restoredChoice,
-                                      false, restoreError);
-                    if (!restoreError.empty())
-                    {
-                        factoryPresetError = std::move(restoreError);
-                        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(parameters.getParameter("fx_preset")))
-                            parameter->setValueNotifyingHost(parameter->convertTo0to1(
-                                static_cast<float>(lastAppliedFactoryChoice)));
-                    }
-                }
-                else
-                {
-                    activeFactoryPresetId = std::move(restoredFactoryId);
-                    activeFactoryChain = std::move(restoredFactoryChain);
-                    lastAppliedFactoryChoice = restoredChoice;
-                }
+                activeFactoryPresetId = std::move(restoredFactoryId);
+                activeFactoryChain = std::move(restoredFactoryChain);
+                lastAppliedFactoryChoice = restoredChoice;
             }
         }
+        currentImportStatusKind = sampleMetadata.has_value() ? ImportStatus::failed : ImportStatus::idle;
+        currentImportStatus = sampleMetadata.has_value()
+            ? "Legacy project restored; it did not contain sample audio, so the existing sample was kept."
+            : "Legacy project restored; this project format did not store sample audio.";
+        return;
+    }
+
+    if (static_cast<int>(customState.getProperty("schemaVersion", 0)) != 1)
+    {
+        failRestore("the state schema version is unknown.");
+        return;
+    }
+    const auto sampleState = customState.getChildWithName("SAMPLE_STORAGE");
+    if (!sampleState.isValid())
+    {
+        failRestore("the sample storage record is missing.");
+        return;
+    }
+
+    PendingPluginRestore pending;
+    pending.parameterState = restoredState;
+    pending.mode = restoredMode;
+    pending.factoryPresetId = restoredFactoryId;
+    pending.factoryChain = restoredFactoryChain;
+    pending.sliceChain = restoredSliceChain;
+    pending.factoryChoice = restoredChoice;
+    const auto hasSavedSample = static_cast<bool>(sampleState.getProperty("present", false));
+    if (!hasSavedSample)
+    {
+        importService.cancelPending();
+        cancelAutoSlice();
+        ++autoSliceSourceRevision;
+        if (!playbackEngine.clearSample())
+        {
+            currentImportStatusKind = ImportStatus::failed;
+            currentImportStatus = "Could not safely clear the previous sample while restoring this project.";
+            return;
+        }
+        slicePlaybackEngine.setCurrentSampleId(0);
+        slicePlaybackEngine.stopVoices();
+        analysisCoordinator.setCurrentSample(0);
+        workspaceSlices.clear();
+        currentSample.reset();
+        sampleMetadata.reset();
+        waveform.reset();
+        currentSampleIdentity = 0;
+        autoSliceRequestedGeneration = 0;
+        currentAutoSliceStatus = AutoSliceStatus::idle;
+        currentAutoSliceMessage = "No sample loaded.";
+        currentImportStatusKind = ImportStatus::idle;
+        currentImportStatus = "No sample loaded.";
+        publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+        hasPublishedBasicEnvelope = false;
+        workspaceSlices.setMode(restoredMode);
+        activeSliceFxConfig = std::move(pending.sliceChain);
+        parameters.replaceState(restoredState);
+        {
+            std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+            if (fxRuntimePrepared)
+            {
+                std::string restoreError;
+                queueFactoryChain(std::move(pending.factoryChain), std::move(pending.factoryPresetId),
+                                  pending.factoryChoice, false, restoreError);
+                if (!restoreError.empty())
+                    factoryPresetError = std::move(restoreError);
+            }
+            else
+            {
+                activeFactoryPresetId = std::move(pending.factoryPresetId);
+                activeFactoryChain = std::move(pending.factoryChain);
+                lastAppliedFactoryChoice = pending.factoryChoice;
+            }
+        }
+        publishSliceSnapshotIfNeeded();
+        return;
+    }
+
+    SampleMetadata metadata;
+    metadata.fileName = sampleState.getProperty("fileName").toString();
+    metadata.filePath = sampleState.getProperty("filePath").toString();
+    metadata.sampleRate = static_cast<double>(sampleState.getProperty("sampleRate", 0.0));
+    metadata.channelCount = static_cast<int>(sampleState.getProperty("channels", 0));
+    metadata.bitDepth = static_cast<int>(sampleState.getProperty("bitDepth", 0));
+    metadata.sampleCount = static_cast<juce::int64>(sampleState.getProperty("frames", 0));
+    if (metadata.sampleCount <= 0 || metadata.sampleCount > std::numeric_limits<int>::max()
+        || metadata.channelCount < 1 || metadata.channelCount > 2
+        || !std::isfinite(metadata.sampleRate) || metadata.sampleRate <= 0.0)
+    {
+        failRestore("the saved sample metadata is invalid.");
+        return;
+    }
+    pending.sampleFrames = metadata.sampleCount;
+    pending.sampleRate = metadata.sampleRate;
+    pending.sampleChannels = metadata.channelCount;
+    if (!parseSlicePlan(customState.getChildWithName("BASIC_SLICE_PLAN"), pending.sampleFrames,
+                        pending.basicSlices)
+        || !parseSlicePlan(customState.getChildWithName("ADVANCED_SLICE_PLAN"), pending.sampleFrames,
+                           pending.advancedSlices))
+    {
+        failRestore("a saved Basic or Advanced slice plan is invalid.");
+        return;
+    }
+    SliceEngine basicValidation;
+    SliceEngine advancedValidation;
+    if (!basicValidation.restoreSerializedState(1, pending.sampleFrames, pending.basicSlices)
+        || !advancedValidation.restoreSerializedState(1, pending.sampleFrames, pending.advancedSlices))
+    {
+        failRestore("the saved slice plan geometry is invalid.");
+        return;
+    }
+
+    const auto storageMode = sampleState.getProperty("storageMode").toString();
+    pendingPluginRestore = std::move(pending);
+    cancelAutoSlice();
+    autoSliceRequestedGeneration = 0;
+    currentImportStatusKind = ImportStatus::loading;
+    currentImportStatus = "Restoring " + metadata.fileName + "…";
+    currentAutoSliceStatus = AutoSliceStatus::waitingForAnalysis;
+    currentAutoSliceMessage = "Restoring the saved sample and slice plans.";
+    if (storageMode == "embedded-f32")
+    {
+        const auto encoded = sampleState.getProperty("pcmBase64").toString();
+        if (encoded.isEmpty() || encoded.length() > 64 * 1024 * 1024)
+        {
+            pendingPluginRestore.reset();
+            currentImportStatusKind = ImportStatus::failed;
+            currentImportStatus = "The embedded sample data is missing or exceeds the safe limit.";
+            return;
+        }
+        importService.loadEmbeddedAsync(std::move(metadata), encoded);
+    }
+    else if (storageMode == "external-reference")
+    {
+        const juce::File sourceFile(metadata.filePath);
+        if (!sourceFile.existsAsFile())
+        {
+            pendingPluginRestore.reset();
+            currentImportStatusKind = ImportStatus::failed;
+            currentImportStatus = "The saved sample was too large to embed and its source file is unavailable: "
+                + metadata.filePath;
+            return;
+        }
+        importService.loadAsync(sourceFile);
+    }
+    else
+    {
+        pendingPluginRestore.reset();
+        currentImportStatusKind = ImportStatus::failed;
+        currentImportStatus = "The saved sample uses an unknown storage format.";
+    }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -372,6 +721,7 @@ CreativeSamplerAudioProcessor::createParameterLayout()
 
 void CreativeSamplerAudioProcessor::importFile(const juce::File& file)
 {
+    pendingPluginRestore.reset();
     cancelAutoSlice();
     autoSliceRequestedGeneration = 0;
     currentAutoSliceStatus = AutoSliceStatus::waitingForAnalysis;
@@ -694,8 +1044,11 @@ void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
 {
     if (!result.succeeded())
     {
+        const auto wasRestoring = pendingPluginRestore.has_value();
+        pendingPluginRestore.reset();
         currentImportStatusKind = ImportStatus::failed;
-        currentImportStatus = result.error.isEmpty() ? "Audio import failed." : result.error;
+        currentImportStatus = wasRestoring ? "Could not restore saved sample: " : "";
+        currentImportStatus += result.error.isEmpty() ? "Audio import failed." : result.error;
         currentAutoSliceStatus = AutoSliceStatus::failed;
         currentAutoSliceMessage = "Import failed: " + currentImportStatus;
         return;
@@ -715,32 +1068,69 @@ void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
         return;
     }
 
+    const auto sampleId = AnalysisCoordinator::createSampleId();
+    WorkspaceSliceState stagedWorkspaces;
+    try
+    {
+        stagedWorkspaces = workspaceSlices;
+    }
+    catch (const std::bad_alloc&)
+    {
+        currentImportStatusKind = ImportStatus::failed;
+        currentImportStatus = "Not enough memory to stage the new sample workspaces.";
+        currentAutoSliceStatus = AutoSliceStatus::failed;
+        currentAutoSliceMessage = currentImportStatus;
+        pendingPluginRestore.reset();
+        return;
+    }
+    if (!stagedWorkspaces.bindSample(sampleId, sample->metadata().sampleCount))
+    {
+        currentImportStatusKind = ImportStatus::failed;
+        currentImportStatus = "Could not initialize independent Basic and Advanced slice plans.";
+        currentAutoSliceStatus = AutoSliceStatus::failed;
+        currentAutoSliceMessage = currentImportStatus;
+        pendingPluginRestore.reset();
+        return;
+    }
+    if (pendingPluginRestore.has_value())
+    {
+        const auto& pending = *pendingPluginRestore;
+        if (pending.sampleFrames != sample->metadata().sampleCount
+            || std::abs(pending.sampleRate - sample->metadata().sampleRate) > 1.0e-6
+            || pending.sampleChannels != sample->metadata().channelCount
+            || !stagedWorkspaces.basic().restoreSerializedState(sampleId, pending.sampleFrames,
+                                                                 pending.basicSlices)
+            || !stagedWorkspaces.advanced().restoreSerializedState(sampleId, pending.sampleFrames,
+                                                                    pending.advancedSlices))
+        {
+            currentImportStatusKind = ImportStatus::failed;
+            currentImportStatus = "The saved slice plans could not be restored; the previous sample was kept.";
+            currentAutoSliceStatus = AutoSliceStatus::failed;
+            currentAutoSliceMessage = currentImportStatus;
+            pendingPluginRestore.reset();
+            return;
+        }
+        stagedWorkspaces.setMode(pending.mode);
+    }
     if (!playbackEngine.submitSharedSample(sample))
     {
         currentImportStatusKind = ImportStatus::failed;
         currentImportStatus = "Not enough memory to prepare the Sample for playback.";
         currentAutoSliceStatus = AutoSliceStatus::failed;
         currentAutoSliceMessage = currentImportStatus;
+        pendingPluginRestore.reset();
         return;
     }
 
     sampleMetadata = sample->metadata();
     waveform = std::move(result.waveform);
     currentSample = sample;
+    workspaceSlices = std::move(stagedWorkspaces);
     ++autoSliceSourceRevision;
-    const auto sampleId = AnalysisCoordinator::createSampleId();
     currentSampleIdentity = sampleId;
     autoSliceRequestedGeneration = 0;
     currentAutoSliceStatus = AutoSliceStatus::waitingForAnalysis;
     currentAutoSliceMessage = "Waiting for sample analysis before slicing.";
-    if (!workspaceSlices.bindSample(sampleId, sample->metadata().sampleCount))
-    {
-        currentImportStatusKind = ImportStatus::failed;
-        currentImportStatus = "Could not initialize independent Basic and Advanced slice plans.";
-        currentAutoSliceStatus = AutoSliceStatus::failed;
-        currentAutoSliceMessage = currentImportStatus;
-        return;
-    }
     slicePlaybackEngine.setCurrentSampleId(sampleId);
     publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
     hasPublishedBasicEnvelope = false;
@@ -767,6 +1157,41 @@ void CreativeSamplerAudioProcessor::handleImportResult(AudioImportResult result)
     {
         currentAutoSliceStatus = AutoSliceStatus::failed;
         currentAutoSliceMessage = "Analysis could not be started; the whole sample remains playable.";
+    }
+    if (pendingPluginRestore.has_value())
+        finishPendingPluginRestore();
+}
+
+void CreativeSamplerAudioProcessor::finishPendingPluginRestore()
+{
+    if (!pendingPluginRestore.has_value() || currentSample == nullptr)
+        return;
+    auto pending = std::move(*pendingPluginRestore);
+    pendingPluginRestore.reset();
+    parameters.replaceState(pending.parameterState);
+    activeSliceFxConfig = std::move(pending.sliceChain);
+    ++activeSliceFxRevision;
+    workspaceSlices.setMode(pending.mode);
+    currentAutoSliceStatus = AutoSliceStatus::ready;
+    currentAutoSliceMessage = "Saved sample and independent slice plans restored; analysis refreshed.";
+    publishedSliceRevision = std::numeric_limits<std::uint64_t>::max();
+    publishSliceSnapshotIfNeeded();
+    {
+        std::lock_guard<std::mutex> fxControlLock(fxControlMutex);
+        if (fxRuntimePrepared)
+        {
+            std::string restoreError;
+            queueFactoryChain(std::move(pending.factoryChain), std::move(pending.factoryPresetId),
+                              pending.factoryChoice, false, restoreError);
+            if (!restoreError.empty())
+                factoryPresetError = std::move(restoreError);
+        }
+        else
+        {
+            activeFactoryPresetId = std::move(pending.factoryPresetId);
+            activeFactoryChain = std::move(pending.factoryChain);
+            lastAppliedFactoryChoice = pending.factoryChoice;
+        }
     }
 }
 

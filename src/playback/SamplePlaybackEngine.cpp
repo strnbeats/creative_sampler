@@ -53,6 +53,16 @@ bool SamplePlaybackEngine::submitSharedSample(SampleHandle sample) noexcept
     return true;
 }
 
+bool SamplePlaybackEngine::clearSample() noexcept
+{
+    auto* clearMarker = new (std::nothrow) SampleOwner {};
+    if (clearMarker == nullptr)
+        return false;
+    auto* displaced = pendingSample.exchange(clearMarker, std::memory_order_acq_rel);
+    delete displaced;
+    return true;
+}
+
 void SamplePlaybackEngine::prepare(double sampleRate) noexcept
 {
     outputRate = std::isfinite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
@@ -139,8 +149,18 @@ void SamplePlaybackEngine::installPendingIfPossible() noexcept
     if (activeSample != nullptr && !retiredSamples.push(activeSample))
         return;
 
-    activeSample = pendingInstall;
-    pendingInstall = nullptr;
+    if (pendingInstall->sample == nullptr)
+    {
+        if (!retiredSamples.push(pendingInstall))
+            return;
+        pendingInstall = nullptr;
+        activeSample = nullptr;
+    }
+    else
+    {
+        activeSample = pendingInstall;
+        pendingInstall = nullptr;
+    }
     sourcePosition = 0.0;
     playbackActive = false;
     stopAtZero = false;

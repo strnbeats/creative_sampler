@@ -38,6 +38,10 @@ public:
     // Binds a new sample identity and starts with one whole-sample slice when it is long
     // enough. Short but valid samples are bound with an empty slice collection.
     bool setSample(std::uint64_t sampleId, std::int64_t sampleCount);
+    // Restores a previously serialized editable plan for a newly bound sample.
+    // Validation and allocation happen on the message/control thread.
+    bool restoreSerializedState(std::uint64_t sampleId, std::int64_t sampleCount,
+                                std::span<const Slice> restoredSlices);
     void clear() noexcept;
     bool resetSlices();
 

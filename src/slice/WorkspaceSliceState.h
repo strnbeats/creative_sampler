@@ -51,6 +51,13 @@ public:
     WorkspaceMode mode() const noexcept { return currentMode; }
     void setMode(WorkspaceMode next) noexcept { currentMode = next; }
 
+    void clear() noexcept
+    {
+        basicSlices.clear();
+        advancedSlices.clear();
+        currentMode = WorkspaceMode::basic;
+    }
+
 private:
     SliceEngine basicSlices;
     SliceEngine advancedSlices;

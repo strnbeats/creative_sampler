@@ -603,6 +603,10 @@ CreativeSamplerAudioProcessorEditor::CreativeSamplerAudioProcessorEditor(
     webView = std::make_unique<juce::WebBrowserComponent>(options);
     addAndMakeVisible(*webView);
     webView->toFront(false);
+    addAndMakeVisible(dropOverlay);
+    dropOverlay.setAlwaysOnTop(true);
+    dropOverlay.setInterceptsMouseClicks(false, false);
+    dropOverlay.setVisible(false);
     loadWebUi();
 
     for (auto* label : { &sampleNameLabel, &metadataLabel, &statusLabel })
@@ -630,13 +634,40 @@ CreativeSamplerAudioProcessorEditor::~CreativeSamplerAudioProcessorEditor()
 
 bool CreativeSamplerAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    return files.size() == 1;
+    if (files.size() != 1)
+        return false;
+    const juce::File file(files[0]);
+    return file.existsAsFile()
+        && AudioImporter::supportsFileExtension(file.getFileExtension().trimCharactersAtStart("."));
+}
+
+void CreativeSamplerAudioProcessorEditor::fileDragEnter(const juce::StringArray& files, int, int)
+{
+    dropOverlay.setVisible(isInterestedInFileDrag(files));
+    dropOverlay.toFront(false);
+}
+
+void CreativeSamplerAudioProcessorEditor::fileDragExit(const juce::StringArray&)
+{
+    dropOverlay.setVisible(false);
 }
 
 void CreativeSamplerAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
 {
-    if (files.size() == 1)
+    dropOverlay.setVisible(false);
+    if (isInterestedInFileDrag(files))
         audioProcessor.importFile(juce::File(files[0]));
+}
+
+void CreativeSamplerAudioProcessorEditor::DropOverlay::paint(juce::Graphics& graphics)
+{
+    auto bounds = getLocalBounds().toFloat().reduced(18.0f);
+    graphics.fillAll(juce::Colours::black.withAlpha(0.58f));
+    graphics.setColour(juce::Colour(0xffc9915c).withAlpha(0.95f));
+    graphics.drawRoundedRectangle(bounds, 14.0f, 2.0f);
+    graphics.setColour(juce::Colour(0xfff1e7db));
+    graphics.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    graphics.drawFittedText("DROP AUDIO TO IMPORT", getLocalBounds(), juce::Justification::centred, 1);
 }
 
 void CreativeSamplerAudioProcessorEditor::openFileChooser()
@@ -730,6 +761,7 @@ void CreativeSamplerAudioProcessorEditor::paint(juce::Graphics& graphics)
 
 void CreativeSamplerAudioProcessorEditor::resized()
 {
+    dropOverlay.setBounds(getLocalBounds());
     if (webView != nullptr)
     {
         webView->setBounds(getLocalBounds());

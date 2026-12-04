@@ -19,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <array>
+#include <vector>
 
 struct FxMacroDisplaySnapshot
 {
@@ -151,9 +152,24 @@ private:
         std::unique_ptr<fx::dsp::FxChainSnapshot> snapshot;
         std::string error;
     };
+    struct PendingPluginRestore
+    {
+        juce::ValueTree parameterState;
+        WorkspaceMode mode = WorkspaceMode::basic;
+        std::string factoryPresetId;
+        fx::ChainState factoryChain;
+        fx::ChainState sliceChain;
+        int factoryChoice = 0;
+        std::vector<Slice> basicSlices;
+        std::vector<Slice> advancedSlices;
+        std::int64_t sampleFrames = 0;
+        double sampleRate = 0.0;
+        int sampleChannels = 0;
+    };
     void queueFactoryChain(fx::ChainState chain, std::string presetId, int choiceIndex,
                            bool resetMacroValues, std::string& error);
     void pollFactoryPreset();
+    void finishPendingPluginRestore();
     auto_slicing::AutoSliceSession autoSliceSession;
     std::uint64_t autoSliceSourceRevision = 0;
     std::uint64_t autoSliceRequestedGeneration = 0;
@@ -163,6 +179,7 @@ private:
     std::future<FactoryFxCompletion> factoryFxWorker;
     int pendingFactoryChoice = -1;
     std::string factoryPresetError;
+    std::optional<PendingPluginRestore> pendingPluginRestore;
 
     juce::AudioProcessorValueTreeState parameters;
     std::atomic<float>* volumeParameter = nullptr;
