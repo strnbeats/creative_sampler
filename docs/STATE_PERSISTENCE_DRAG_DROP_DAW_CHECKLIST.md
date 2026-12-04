@@ -1,6 +1,6 @@
 # State Persistence & Drag-and-Drop DAW Checklist
 
-Status: not yet run. This checklist is for the current Windows x64 Release VST3 after its CI artifact is verified.
+Status: manual FL Studio acceptance not yet run. Windows CI run [#33](https://github.com/strnbeats/creative_sampler/actions/runs/47318342194) passed on commit `1fb6e77ba56b371d85335389af624a5517beb49e`; the authenticated Actions page hosts the current 4.22 MB artifact [CreativeSampler-Windows-x64-VST3](https://github.com/strnbeats/creative_sampler/actions/runs/47318342194/artifacts/15832408230) (GitHub digest `sha256:6b4b6086eeeef2576e0c6da2ca7114078229864444b2213b3953eb4168e03e8d`). CI bundle validation passed. Do not mark the checklist complete until the user runs the DAW checks below.
 
 ## Save and restore
 

@@ -1,6 +1,6 @@
 # State Persistence & Drag-and-Drop Import
 
-Status: implementation in progress; local automated checks pass, but Windows CI and DAW acceptance are pending.
+Status: implementation and automated verification complete for this branch; Windows CI passed and the VST3 artifact was published. FL Studio DAW acceptance is still pending.
 
 ## Existing state model and additions
 
@@ -49,7 +49,7 @@ The console test harness cannot dispatch the JUCE asynchronous worker completion
 
 ## Remaining release checks
 
-- Run current source through Windows GitHub Actions and verify the uploaded x64 VST3/Standalone artifact.
-- Confirm the artifact contains the expected Windows VST3 bundle and binary.
+- Windows GitHub Actions run [#33](https://github.com/strnbeats/creative_sampler/actions/runs/47318342194) passed on commit `1fb6e77ba56b371d85335389af624a5517beb49e` (`codex/state-persistence-drag-drop`): x64 Release configure, VST3/Standalone/tests build, tests, VST3 bundle validation and artifact upload all succeeded (job exit 0). The run reports one unrelated Node.js 20 deprecation warning for GitHub Actions v4 actions.
+- The run published [CreativeSampler-Windows-x64-VST3](https://github.com/strnbeats/creative_sampler/actions/runs/47318342194/artifacts/15832408230), 4.22 MB; GitHub digest: `sha256:6b4b6086eeeef2576e0c6da2ca7114078229864444b2213b3953eb4168e03e8d`. The workflow's Windows x64 VST3 bundle validation step passed. A separate local download/unzip was not completed because unauthenticated artifact retrieval returned HTTP 404; use the authenticated Actions page to download it.
 - In FL Studio, verify project close/reopen with embedded and external-reference samples, Basic/Advanced independence, FX/macros/Envelope/MIDI recall, file drop from Explorer and the FL Studio Browser, unsupported/corrupt-file handling, and replacement races.
 - FX-7 and C.24 remain open until the user completes DAW acceptance.
