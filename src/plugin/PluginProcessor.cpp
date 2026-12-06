@@ -460,10 +460,19 @@ void CreativeSamplerAudioProcessor::setStateInformation(const void* data, int si
     const auto schemaState = restoredState.getChildWithName("FX_ENGINE_STATE");
     if (schemaState.isValid())
     {
-        if (!fx::fromValueTree(schemaState, chainState, validation)
-            || !fx::validate(chainState, true).valid())
+        if (!fx::fromValueTree(schemaState, chainState, validation))
         {
-            failRestore("the saved global FX chain is invalid.");
+            const auto detail = validation.issues.empty() ? juce::String{}
+                : ": " + juce::String::fromUTF8(validation.issues.front().detail.c_str());
+            failRestore("the saved global FX chain is invalid" + detail);
+            return;
+        }
+        validation = fx::validate(chainState, true);
+        if (!validation.valid())
+        {
+            const auto detail = validation.issues.empty() ? juce::String{}
+                : ": " + juce::String::fromUTF8(validation.issues.front().detail.c_str());
+            failRestore("the saved global FX chain is invalid" + detail);
             return;
         }
         fx::ChainState legacyMirror;
@@ -508,12 +517,23 @@ void CreativeSamplerAudioProcessor::setStateInformation(const void* data, int si
 
     auto restoredSliceChain = fx::ChainState {};
     const auto sliceFxTree = restoredState.getChildWithName("SLICE_FX_STATE");
-    if (sliceFxTree.isValid()
-        && (!fx::fromValueTree(sliceFxTree.getChildWithName("FX_ENGINE_STATE"), restoredSliceChain, validation)
-            || !fx::validate(restoredSliceChain, true).valid()))
+    if (sliceFxTree.isValid())
     {
-        failRestore("the saved slice FX chain is invalid.");
-        return;
+        if (!fx::fromValueTree(sliceFxTree.getChildWithName("FX_ENGINE_STATE"), restoredSliceChain, validation))
+        {
+            const auto detail = validation.issues.empty() ? juce::String{}
+                : ": " + juce::String::fromUTF8(validation.issues.front().detail.c_str());
+            failRestore("the saved slice FX chain is invalid" + detail);
+            return;
+        }
+        validation = fx::validate(restoredSliceChain, true);
+        if (!validation.valid())
+        {
+            const auto detail = validation.issues.empty() ? juce::String{}
+                : ": " + juce::String::fromUTF8(validation.issues.front().detail.c_str());
+            failRestore("the saved slice FX chain is invalid" + detail);
+            return;
+        }
     }
 
     const auto modeText = xml->getStringAttribute("workspaceMode", "basic");

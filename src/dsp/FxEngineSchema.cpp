@@ -1,11 +1,14 @@
 #include "FxEngineSchema.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
+#include <limits>
 #include <map>
 #include <set>
+#include <string_view>
+#include <system_error>
 
 namespace fx
 {
@@ -69,24 +72,171 @@ const ParameterSpec* findParameter(const EffectSpec& effect, const std::string& 
     return it == effect.parameters.end() ? nullptr : &*it;
 }
 
-bool readNumericProperty(const juce::var& value, double& result)
+enum class NumericReadFailure
 {
+    none,
+    missing,
+    empty,
+    partialParse,
+    nonFinite,
+    overflow,
+    underflow,
+    outOfRange
+};
+
+const char* numericReadFailureName(NumericReadFailure failure) noexcept
+{
+    switch (failure)
+    {
+        case NumericReadFailure::none: return "none";
+        case NumericReadFailure::missing: return "missing";
+        case NumericReadFailure::empty: return "empty";
+        case NumericReadFailure::partialParse: return "partial parse";
+        case NumericReadFailure::nonFinite: return "non-finite";
+        case NumericReadFailure::overflow: return "overflow";
+        case NumericReadFailure::underflow: return "underflow";
+        case NumericReadFailure::outOfRange: return "out of range";
+    }
+    return "invalid numeric value";
+}
+
+int decimalOrderOfMagnitude(std::string_view text) noexcept
+{
+    std::size_t position = 0;
+    if (position < text.size() && (text[position] == '-' || text[position] == '+'))
+        ++position;
+
+    long long explicitExponent = 0;
+    const auto exponentPosition = text.find_first_of("eE", position);
+    if (exponentPosition != std::string_view::npos)
+    {
+        auto exponentText = text.substr(exponentPosition + 1);
+        bool negativeExponent = false;
+        if (!exponentText.empty() && (exponentText.front() == '+' || exponentText.front() == '-'))
+        {
+            negativeExponent = exponentText.front() == '-';
+            exponentText.remove_prefix(1);
+        }
+        for (const auto digit : exponentText)
+        {
+            if (digit < '0' || digit > '9') break;
+            explicitExponent = std::min(1000000000LL, explicitExponent * 10 + (digit - '0'));
+        }
+        if (negativeExponent) explicitExponent = -explicitExponent;
+    }
+
+    const auto mantissaEnd = exponentPosition == std::string_view::npos ? text.size() : exponentPosition;
+    long long digitIndex = 0;
+    long long digitsBeforeDecimal = 0;
+    long long firstNonZeroDigit = -1;
+    bool afterDecimal = false;
+    for (; position < mantissaEnd; ++position)
+    {
+        const auto character = text[position];
+        if (character == '.')
+        {
+            afterDecimal = true;
+            continue;
+        }
+        if (character < '0' || character > '9') continue;
+        if (!afterDecimal) ++digitsBeforeDecimal;
+        if (firstNonZeroDigit < 0 && character != '0')
+            firstNonZeroDigit = digitIndex;
+        ++digitIndex;
+    }
+
+    if (firstNonZeroDigit < 0)
+        return 0;
+    const auto order = explicitExponent + digitsBeforeDecimal - firstNonZeroDigit - 1;
+    return static_cast<int>(std::clamp(order, -1000000000LL, 1000000000LL));
+}
+
+bool readNumericProperty(const juce::var& value, double& result,
+                         NumericReadFailure& failure)
+{
+    failure = NumericReadFailure::none;
     if (value.isInt() || value.isInt64() || value.isDouble())
     {
         result = static_cast<double>(value);
-        return std::isfinite(result);
+        if (!std::isfinite(result))
+        {
+            failure = NumericReadFailure::nonFinite;
+            return false;
+        }
+        return true;
     }
-    if (!value.isString()) return false;
+    if (!value.isString())
+    {
+        failure = NumericReadFailure::partialParse;
+        return false;
+    }
 
     const auto text = value.toString().trim().toStdString();
-    if (text.empty()) return false;
-    char* end = nullptr;
-    const auto parsed = std::strtod(text.c_str(), &end);
-    if (end == text.c_str() || !std::isfinite(parsed)) return false;
-    while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end))) ++end;
-    if (*end != '\0') return false;
+    if (text.empty())
+    {
+        failure = NumericReadFailure::empty;
+        return false;
+    }
+
+    auto nonFiniteToken = std::string_view(text);
+    if (!nonFiniteToken.empty() && (nonFiniteToken.front() == '-' || nonFiniteToken.front() == '+'))
+        nonFiniteToken.remove_prefix(1);
+    std::string lowerToken(nonFiniteToken);
+    std::transform(lowerToken.begin(), lowerToken.end(), lowerToken.begin(),
+        [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    if (lowerToken == "nan" || lowerToken == "inf" || lowerToken == "infinity")
+    {
+        failure = NumericReadFailure::nonFinite;
+        return false;
+    }
+
+    double parsed = 0.0;
+    const auto* begin = text.data();
+    const auto* end = begin + text.size();
+    const auto* parseBegin = begin;
+    if (parseBegin < end && *parseBegin == '+')
+        ++parseBegin;
+    const auto conversion = std::from_chars(parseBegin, end, parsed, std::chars_format::general);
+    if (conversion.ec == std::errc::invalid_argument)
+    {
+        failure = NumericReadFailure::partialParse;
+        return false;
+    }
+    if (conversion.ec == std::errc::result_out_of_range)
+    {
+        const auto order = decimalOrderOfMagnitude(text);
+        failure = order < std::numeric_limits<double>::min_exponent10
+            ? NumericReadFailure::underflow : NumericReadFailure::overflow;
+        return false;
+    }
+    if (conversion.ptr != end)
+    {
+        failure = NumericReadFailure::partialParse;
+        return false;
+    }
+    if (!std::isfinite(parsed))
+    {
+        failure = NumericReadFailure::nonFinite;
+        return false;
+    }
+
     result = parsed;
     return true;
+}
+
+std::string describeParameterReadFailure(const std::string& presetId,
+                                         const std::string& nodeId,
+                                         const std::string& effectType,
+                                         const std::string& parameterId,
+                                         const std::string& propertyName,
+                                         const juce::var& rawValue,
+                                         bool propertyExists,
+                                         NumericReadFailure failure)
+{
+    return "preset='" + presetId + "', node='" + nodeId + "', effect='" + effectType
+        + "', parameter='" + parameterId + "', property='" + propertyName + "', value="
+        + (propertyExists ? "'" + rawValue.toString().toStdString() + "'" : "<missing>")
+        + ": " + numericReadFailureName(failure);
 }
 
 bool readNormalizedParameter(const juce::ValueTree& state, const juce::String& id, double fallback,
@@ -99,7 +249,8 @@ bool readNormalizedParameter(const juce::ValueTree& state, const juce::String& i
         return true;
     }
     const auto raw = parameter.getProperty("value");
-    return readNumericProperty(raw, value) && value >= 0.0 && value <= 1.0;
+    NumericReadFailure failure;
+    return readNumericProperty(raw, value, failure) && value >= 0.0 && value <= 1.0;
 }
 
 bool readBooleanProperty(const juce::var& value, bool& result)
@@ -298,7 +449,24 @@ bool fromValueTree(const juce::ValueTree& tree, ChainState& result, Validation& 
         if (!readBooleanProperty(enabled, node.enabled))
             return malformed("Node enabled field must be boolean.");
         const auto mix = nodeTree.getProperty("mix");
-        if (!readNumericProperty(mix, node.mix)) return malformed("Node mix must be numeric.");
+        NumericReadFailure mixFailure = NumericReadFailure::none;
+        const auto hasMix = nodeTree.hasProperty("mix");
+        if (!hasMix) mixFailure = NumericReadFailure::missing;
+        if (!hasMix || !readNumericProperty(mix, node.mix, mixFailure))
+        {
+            validation.issues.push_back({ "malformed-parameter", node.nodeId,
+                describeParameterReadFailure(parsed.presetId, node.nodeId, node.effectType,
+                    "mix", "mix", mix, hasMix, mixFailure) });
+            return false;
+        }
+        if (node.mix < 0.0 || node.mix > 1.0)
+        {
+            validation.issues.push_back({ "invalid-mix", node.nodeId,
+                describeParameterReadFailure(parsed.presetId, node.nodeId, node.effectType,
+                    "mix", "mix", mix, true, NumericReadFailure::outOfRange)
+                    + " (expected [0, 1])" });
+            return false;
+        }
         if (serializationVersion == 1)
         {
             for (int parameterIndex = 0; parameterIndex < nodeTree.getNumChildren(); ++parameterIndex)
@@ -306,13 +474,32 @@ bool fromValueTree(const juce::ValueTree& tree, ChainState& result, Validation& 
                 const auto parameterTree = nodeTree.getChild(parameterIndex);
                 if (!parameterTree.hasType("PARAMETER"))
                     return malformed("Node may contain only PARAMETER children.");
+                const auto parameterId = parameterTree.getProperty("id").toString().toStdString();
                 const auto value = parameterTree.getProperty("value");
+                const auto hasValue = parameterTree.hasProperty("value");
                 double parsedValue = 0.0;
-                if (!readNumericProperty(value, parsedValue))
-                    return malformed("Parameter value must be numeric.");
-                node.parameters.push_back({ parameterTree.getProperty("id").toString().toStdString(),
-                                            parsedValue });
+                NumericReadFailure failure = hasValue ? NumericReadFailure::none
+                                                       : NumericReadFailure::missing;
+                if (!hasValue || !readNumericProperty(value, parsedValue, failure))
+                {
+                    validation.issues.push_back({ "malformed-parameter", node.nodeId,
+                        describeParameterReadFailure(parsed.presetId, node.nodeId, node.effectType,
+                            parameterId, "value", value, hasValue, failure) });
+                    return false;
+                }
+                node.parameters.push_back({ parameterId, parsedValue });
             }
+            if (const auto* effect = findEffect(node.effectType))
+                for (const auto& spec : effect->parameters)
+                    if (std::none_of(node.parameters.begin(), node.parameters.end(),
+                            [&spec](const auto& value) { return value.id == spec.id; }))
+                    {
+                        validation.issues.push_back({ "missing-parameter", node.nodeId,
+                            describeParameterReadFailure(parsed.presetId, node.nodeId,
+                                node.effectType, spec.id, "PARAMETER.value", {}, false,
+                                NumericReadFailure::missing) });
+                        return false;
+                    }
         }
         else
         {
@@ -321,10 +508,41 @@ bool fromValueTree(const juce::ValueTree& tree, ChainState& result, Validation& 
             if (const auto* effect = findEffect(node.effectType))
                 for (const auto& spec : effect->parameters)
                 {
+                    const auto property = serializedParameterProperty(spec.id);
+                    const auto hasProperty = nodeTree.hasProperty(property);
+                    const auto rawValue = nodeTree.getProperty(property);
                     double parsedValue = 0.0;
-                    if (!readNumericProperty(nodeTree.getProperty(
-                            serializedParameterProperty(spec.id)), parsedValue))
-                        return malformed("Node is missing or has an invalid serialized parameter.");
+                    NumericReadFailure failure = hasProperty ? NumericReadFailure::none
+                                                              : NumericReadFailure::missing;
+                    if (!hasProperty || !readNumericProperty(rawValue, parsedValue, failure))
+                    {
+                        validation.issues.push_back({ "malformed-parameter", node.nodeId,
+                            describeParameterReadFailure(parsed.presetId, node.nodeId,
+                                node.effectType, spec.id, property.toString().toStdString(),
+                                rawValue, hasProperty, failure) });
+                        return false;
+                    }
+                    if (parsedValue < spec.minimum || parsedValue > spec.maximum)
+                    {
+                        validation.issues.push_back({ "parameter-out-of-range", node.nodeId,
+                            describeParameterReadFailure(parsed.presetId, node.nodeId,
+                                node.effectType, spec.id, property.toString().toStdString(),
+                                rawValue, true, NumericReadFailure::outOfRange)
+                                + " (expected [" + std::to_string(spec.minimum) + ", "
+                                + std::to_string(spec.maximum) + "])" });
+                        return false;
+                    }
+                    if (spec.step > 0.0
+                        && std::abs((parsedValue - spec.minimum) / spec.step
+                                    - std::round((parsedValue - spec.minimum) / spec.step)) > 1.0e-8)
+                    {
+                        validation.issues.push_back({ "parameter-invalid-step", node.nodeId,
+                            describeParameterReadFailure(parsed.presetId, node.nodeId,
+                                node.effectType, spec.id, property.toString().toStdString(),
+                                rawValue, true, NumericReadFailure::outOfRange)
+                                + " (value does not match the declared parameter step)" });
+                        return false;
+                    }
                     node.parameters.push_back({ spec.id, parsedValue });
                 }
         }

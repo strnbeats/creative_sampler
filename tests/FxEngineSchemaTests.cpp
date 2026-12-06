@@ -1,7 +1,12 @@
 #include "../src/dsp/FxEngineSchema.h"
 
 #include <cmath>
+#if defined(__APPLE__) || defined(__linux__)
+#include <locale.h>
+#endif
 #include <limits>
+#include <string>
+#include <vector>
 
 juce::UnitTest* getFxEngineSchemaTest();
 
@@ -23,6 +28,61 @@ juce::ValueTree legacyState(double tone, double drive, double echo, double blend
     add("fx_blend", blend);
     return state;
 }
+
+juce::ValueTree makeFxTreeWithRawParameter(const std::string& effectType,
+                                           const std::string& parameterId,
+                                           const juce::var& rawValue,
+                                           bool includeProperty = true)
+{
+    fx::ChainState state;
+    state.presetId = "diagnostic-preset";
+    fx::Node node;
+    node.nodeId = "diagnostic-node";
+    node.effectType = effectType;
+    node.scope = fx::Scope::global;
+    if (const auto* effect = fx::findEffect(effectType))
+        for (const auto& spec : effect->parameters)
+            node.parameters.push_back({ spec.id, spec.defaultValue });
+    state.nodes.push_back(std::move(node));
+
+    auto tree = fx::toValueTree(state);
+    auto nodeTree = tree.getChild(0);
+    const auto property = juce::Identifier("p_" + parameterId);
+    if (includeProperty)
+        nodeTree.setProperty(property, rawValue, nullptr);
+    else
+        nodeTree.removeProperty(property, nullptr);
+    return tree;
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+struct ScopedThreadNumericLocale
+{
+    explicit ScopedThreadNumericLocale(const char* name)
+    {
+        locale = newlocale(LC_NUMERIC_MASK, name, nullptr);
+        if (locale != nullptr)
+        {
+            previous = uselocale(locale);
+            installed = previous != nullptr;
+        }
+    }
+
+    ~ScopedThreadNumericLocale()
+    {
+        if (installed)
+            uselocale(previous);
+        if (locale != nullptr)
+            freelocale(locale);
+    }
+
+    bool isInstalled() const noexcept { return installed; }
+
+    locale_t locale = nullptr;
+    locale_t previous = nullptr;
+    bool installed = false;
+};
+#endif
 
 class FxEngineSchemaTests final : public juce::UnitTest
 {
@@ -217,6 +277,162 @@ public:
                 fx::Validation validation;
                 expect(fx::fromValueTree(juce::ValueTree::fromXml(*oldXml), migrated, validation));
                 expect(fx::toValueTree(migrated).isEquivalentTo(currentTree));
+            }
+        }
+
+        beginTest("Version 2 XML numeric parsing is strict and locale independent");
+        {
+            struct NumericCase
+            {
+                const char* effect;
+                const char* parameter;
+                const char* xmlValue;
+                double expected;
+            };
+            const std::vector<NumericCase> cases {
+                { "legacy-basic", "tone", "0.707", 0.707 },
+                { "legacy-basic", "tone", "+0.04", 0.04 },
+                { "legacy-basic", "blend", "0.04", 0.04 },
+                { "Filter", "cutoffHz", "16000.0", 16000.0 },
+                { "TapeSat", "bias", "-0.25", -0.25 },
+                { "TapeSat", "bias", "-0.5", -0.5 },
+                { "legacy-basic", "tone", "0.0", 0.0 },
+                { "legacy-basic", "tone", "1.0", 1.0 },
+                { "legacy-basic", "tone", "1.0e-6", 1.0e-6 },
+                { "Space", "dampingHz", "2.5E+3", 2500.0 }
+            };
+
+            for (const auto& testCase : cases)
+            {
+                const auto source = makeFxTreeWithRawParameter(testCase.effect,
+                    testCase.parameter, testCase.xmlValue);
+                const auto xml = source.createXml();
+                expect(xml != nullptr, "Test FX node must serialize to XML.");
+                if (xml == nullptr) continue;
+
+                const auto serialized = xml->toString();
+                const auto decodedTree = juce::ValueTree::fromXml(serialized);
+                fx::ChainState decoded;
+                fx::Validation validation;
+                const auto accepted = fx::fromValueTree(decodedTree, decoded, validation);
+                expect(accepted, "Could not parse '" + juce::String(testCase.xmlValue)
+                    + "' for " + testCase.effect + ". "
+                    + (validation.issues.empty() ? juce::String{}
+                        : juce::String::fromUTF8(validation.issues.front().detail.c_str())));
+                if (!accepted || decoded.nodes.empty()) continue;
+
+                const auto expectedId = std::string(testCase.parameter);
+                const auto found = std::find_if(decoded.nodes.front().parameters.begin(),
+                    decoded.nodes.front().parameters.end(), [&expectedId](const auto& parameter)
+                    { return parameter.id == expectedId; });
+                expect(found != decoded.nodes.front().parameters.end(),
+                    "Restored FX node did not contain the tested parameter.");
+                if (found != decoded.nodes.front().parameters.end())
+                    expectWithinAbsoluteError(found->value, testCase.expected, 1.0e-12,
+                        "Restored parameter differs from the XML numeric value.");
+            }
+
+            const auto source = makeFxTreeWithRawParameter("Filter", "cutoffHz", "16000.0");
+            const auto xml = source.createXml();
+            expect(xml != nullptr);
+            if (xml != nullptr)
+            {
+                const auto serialized = xml->toString();
+                fx::ChainState cLocaleState;
+                fx::ChainState commaLocaleState;
+                fx::Validation cValidation;
+                fx::Validation commaValidation;
+                bool cAccepted = false;
+                bool commaAccepted = false;
+                bool decimalCommaAvailable = false;
+#if defined(__APPLE__) || defined(__linux__)
+                {
+                    ScopedThreadNumericLocale cLocale("C");
+                    expect(cLocale.isInstalled(), "C numeric thread locale must be available.");
+                    if (cLocale.isInstalled())
+                        cAccepted = fx::fromValueTree(juce::ValueTree::fromXml(serialized),
+                            cLocaleState, cValidation);
+                }
+                {
+                    ScopedThreadNumericLocale decimalComma("de_DE.UTF-8");
+                    decimalCommaAvailable = decimalComma.isInstalled()
+                        && localeconv() != nullptr && localeconv()->decimal_point[0] == ',';
+                    if (decimalCommaAvailable)
+                    {
+                        commaAccepted = fx::fromValueTree(juce::ValueTree::fromXml(serialized),
+                            commaLocaleState, commaValidation);
+                    }
+                }
+#else
+                cAccepted = fx::fromValueTree(juce::ValueTree::fromXml(serialized),
+                    cLocaleState, cValidation);
+                commaAccepted = fx::fromValueTree(juce::ValueTree::fromXml(serialized),
+                    commaLocaleState, commaValidation);
+                decimalCommaAvailable = true;
+#endif
+                expect(cAccepted, "FX XML must parse under C locale.");
+                if (decimalCommaAvailable)
+                    expect(commaAccepted, "The same FX XML must parse under decimal-comma locale.");
+                if (cAccepted && commaAccepted && decimalCommaAvailable)
+                    expect(fx::toValueTree(cLocaleState).isEquivalentTo(
+                        fx::toValueTree(commaLocaleState)),
+                        "FX state differs between C and decimal-comma locales.");
+            }
+        }
+
+        beginTest("Version 2 numeric failures name the exact preset, node, property and reason");
+        {
+            struct InvalidNumericCase
+            {
+                const char* value;
+                const char* reason;
+                bool propertyPresent = true;
+            };
+            const std::vector<InvalidNumericCase> cases {
+                { "", "empty" },
+                { "   \t", "empty" },
+                { "0.707xyz", "partial parse" },
+                { "NaN", "non-finite" },
+                { "Inf", "non-finite" },
+                { "-Inf", "non-finite" },
+                { "1e9999", "overflow" },
+                { "1e-9999", "underflow" },
+                { "1.2", "out of range" },
+                { "", "missing", false }
+            };
+            for (const auto& testCase : cases)
+            {
+                const auto source = makeFxTreeWithRawParameter("legacy-basic", "tone",
+                    testCase.value, testCase.propertyPresent);
+                const auto xml = source.createXml();
+                expect(xml != nullptr);
+                if (xml == nullptr) continue;
+                const auto serialized = xml->toString();
+                const auto decodedTree = juce::ValueTree::fromXml(serialized);
+
+                auto output = fx::migrateLegacyBasicFx(0.73, 0.21, 0.42, 0.58);
+                const auto outputBefore = fx::toValueTree(output);
+                fx::Validation validation;
+                expect(!fx::fromValueTree(decodedTree, output, validation),
+                    "Invalid serialized numeric input must be rejected.");
+                expect(!validation.issues.empty());
+                if (!validation.issues.empty())
+                {
+                    const auto& detail = validation.issues.front().detail;
+                    const auto message = juce::String::fromUTF8(detail.c_str());
+                    expect(message.contains("preset='diagnostic-preset'"), message);
+                    expect(message.contains("node='diagnostic-node'"), message);
+                    expect(message.contains("effect='legacy-basic'"), message);
+                    expect(message.contains("parameter='tone'"), message);
+                    expect(message.contains("property='p_tone'"), message);
+                    expect(message.contains(testCase.reason), message);
+                    if (testCase.propertyPresent)
+                        expect(message.contains("value='" + juce::String(testCase.value) + "'"), message);
+                    else
+                        expect(message.contains("value=<missing>"), message);
+                }
+                expect(fx::toValueTree(output).isEquivalentTo(outputBefore),
+                    "A rejected restore must not replace the previous FX state.");
             }
         }
     }
