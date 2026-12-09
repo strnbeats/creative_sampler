@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <limits>
 
 juce::UnitTest* getFx7PluginStateTest();
@@ -30,6 +31,106 @@ juce::File makeTestWav(int frames = 2048, int channels = 2)
         return {};
     writer.reset();
     return file;
+}
+
+juce::ValueTree findFxNode(const juce::ValueTree& tree, const juce::String& nodeId)
+{
+    if (tree.hasType("NODE") && tree.getProperty("nodeId").toString() == nodeId)
+        return tree;
+    for (int child = 0; child < tree.getNumChildren(); ++child)
+        if (auto match = findFxNode(tree.getChild(child), nodeId); match.isValid())
+            return match;
+    return {};
+}
+
+const juce::XmlElement* findFxNode(const juce::XmlElement& xml, const juce::String& nodeId)
+{
+    if (xml.hasTagName("NODE") && xml.getStringAttribute("nodeId") == nodeId)
+        return &xml;
+    for (auto* child = xml.getFirstChildElement(); child != nullptr; child = child->getNextElement())
+        if (const auto* match = findFxNode(*child, nodeId); match != nullptr)
+            return match;
+    return nullptr;
+}
+
+juce::String varType(const juce::var& value)
+{
+    if (value.isBool()) return "bool";
+    if (value.isInt()) return "int";
+    if (value.isInt64()) return "int64";
+    if (value.isDouble()) return "double";
+    if (value.isString()) return "string";
+    if (value.isBinaryData()) return "binary";
+    return "other";
+}
+
+void dumpFxTreeStage(const juce::String& stage, const juce::String& presetId,
+                     const juce::ValueTree& tree, const juce::String& nodeId,
+                     const juce::String& effectType, const juce::String& parameterName)
+{
+    const auto node = findFxNode(tree, nodeId);
+    std::cout << "FX_XML_DIAG|stage=" << stage << "|preset=" << presetId
+              << "|nodeId=" << nodeId << "|effectType=" << effectType
+              << "|rootTreeType=" << tree.getType().toString();
+    if (!node.isValid())
+    {
+        std::cout << "|treeType=" << tree.getType().toString()
+                  << "|node=MISSING\n" << std::flush;
+        return;
+    }
+
+    std::cout << "|treeType=" << node.getType().toString()
+              << "|propertyCount=" << node.getNumProperties() << "|properties=[";
+    for (int index = 0; index < node.getNumProperties(); ++index)
+    {
+        if (index != 0) std::cout << ",";
+        const auto name = node.getPropertyName(index).toString();
+        const auto value = node.getProperty(node.getPropertyName(index));
+        std::cout << name << ":" << varType(value) << "=" << value.toString();
+    }
+    const auto property = juce::Identifier(parameterName);
+    const auto exists = node.hasProperty(property);
+    const auto value = node.getProperty(property);
+    std::cout << "]|parameter=" << parameterName << "|present=" << (exists ? "true" : "false")
+              << "|varType=" << (exists ? varType(value) : juce::String("<missing>"))
+              << "|value=" << (exists ? value.toString() : juce::String("<missing>"))
+              << "|children=" << node.getNumChildren() << "\n" << std::flush;
+}
+
+void dumpFxXmlStage(const juce::String& stage, const juce::String& presetId,
+                    const juce::XmlElement* xml, const juce::String& nodeId,
+                    const juce::String& effectType, const juce::String& propertyName)
+{
+    std::cout << "FX_XML_DIAG|stage=" << stage << "|preset=" << presetId
+              << "|nodeId=" << nodeId << "|effectType=" << effectType;
+    if (xml == nullptr)
+    {
+        std::cout << "|xml=MISSING\n" << std::flush;
+        return;
+    }
+
+    const auto* node = findFxNode(*xml, nodeId);
+    std::cout << "|rootTag=" << xml->getTagName();
+    if (node == nullptr)
+    {
+        std::cout << "|node=MISSING\n" << std::flush;
+        return;
+    }
+    std::cout << "|nodeTag=" << node->getTagName()
+              << "|attributeCount=" << node->getNumAttributes()
+              << "|attributes=[";
+    for (int index = 0; index < node->getNumAttributes(); ++index)
+    {
+        if (index != 0) std::cout << ",";
+        std::cout << node->getAttributeName(index) << ":string="
+                  << node->getAttributeValue(index);
+    }
+    std::cout << "]|attribute=" << propertyName << "|present="
+              << (node->hasAttribute(propertyName) ? "true" : "false")
+              << "|value=" << (node->hasAttribute(propertyName)
+                    ? node->getStringAttribute(propertyName) : juce::String("<missing>"))
+              << "|element=" << node->toString().replace("\r", "").replace("\n", " ")
+              << "\n" << std::flush;
 }
 
 class Fx7PluginStateTests final : public juce::UnitTest
@@ -117,10 +218,29 @@ public:
                     const auto& preset = fx::factoryPresets()[index];
                     const auto factoryTree = fx::toFactoryPresetValueTree(preset.id, preset.chain);
                     auto factoryXml = factoryTree.createXml();
+                    const auto isDiagnosticPreset = preset.id == "digital-heartbeat"
+                        || preset.id == "angel-exe";
+                    const auto diagnosticNodeId = preset.id == "digital-heartbeat"
+                        ? juce::String("Filter") : juce::String("Bitcrush");
+                    const auto diagnosticEffect = diagnosticNodeId;
+                    const auto diagnosticParameter = preset.id == "digital-heartbeat"
+                        ? juce::String("p_mode") : juce::String("p_bitDepth");
+                    if (isDiagnosticPreset)
+                    {
+                        dumpFxTreeStage("A.factory-tree", preset.id.c_str(), factoryTree,
+                            diagnosticNodeId, diagnosticEffect, diagnosticParameter);
+                        dumpFxXmlStage("B.factory-createXml", preset.id.c_str(), factoryXml.get(),
+                            diagnosticNodeId, diagnosticEffect, diagnosticParameter);
+                    }
                     expect(factoryXml != nullptr, "Factory preset ValueTree must serialize to XML.");
                     if (factoryXml != nullptr)
                     {
                         const auto decodedFactoryTree = juce::ValueTree::fromXml(*factoryXml);
+                        if (isDiagnosticPreset)
+                        {
+                            dumpFxTreeStage("D.factory-fromXml", preset.id.c_str(), decodedFactoryTree,
+                                diagnosticNodeId, diagnosticEffect, diagnosticParameter);
+                        }
                         std::string decodedId, decodeError;
                         fx::ChainState decodedChain;
                         expect(fx::fromFactoryPresetValueTree(decodedFactoryTree, decodedId,
@@ -150,6 +270,11 @@ public:
                                 "fx_macro_" + juce::String(static_cast<int>(slot + 1))); node.isValid())
                             node.setProperty("value", expected[slot], nullptr);
                     }
+                    if (isDiagnosticPreset)
+                    {
+                        dumpFxTreeStage("A.project-state", preset.id.c_str(), tree,
+                            diagnosticNodeId, diagnosticEffect, diagnosticParameter);
+                    }
                     auto stateXml = tree.createXml();
                     juce::MemoryBlock saved;
                     if (stateXml != nullptr) juce::AudioProcessor::copyXmlToBinary(*stateXml, saved);
@@ -157,6 +282,11 @@ public:
                         "Project state must serialize before factory preset restoration.");
                     if (stateXml != nullptr && saved.getSize() > 0)
                     {
+                        if (isDiagnosticPreset)
+                        {
+                            dumpFxXmlStage("B.project-createXml", preset.id.c_str(), stateXml.get(),
+                                diagnosticNodeId, diagnosticEffect, diagnosticParameter);
+                        }
                         const auto decodedProjectTree = juce::ValueTree::fromXml(*stateXml);
                         std::string decodedId, decodeError;
                         fx::ChainState decodedChain;
@@ -169,10 +299,22 @@ public:
 
                         auto binaryDecodedXml = juce::AudioProcessor::getXmlFromBinary(
                             saved.getData(), static_cast<int>(saved.getSize()));
+                        if (isDiagnosticPreset)
+                        {
+                            dumpFxXmlStage("C.project-getXmlFromBinary", preset.id.c_str(),
+                                binaryDecodedXml.get(), diagnosticNodeId, diagnosticEffect,
+                                diagnosticParameter);
+                        }
                         expect(binaryDecodedXml != nullptr, "JUCE binary state must decode to XML.");
                         if (binaryDecodedXml != nullptr)
                         {
                             const auto decodedBinaryTree = juce::ValueTree::fromXml(*binaryDecodedXml);
+                            if (isDiagnosticPreset)
+                            {
+                                dumpFxTreeStage("D.project-binary-fromXml", preset.id.c_str(),
+                                    decodedBinaryTree, diagnosticNodeId, diagnosticEffect,
+                                    diagnosticParameter);
+                            }
                             expect(fx::fromFactoryPresetValueTree(
                                 decodedBinaryTree.getChildWithName("FX_FACTORY_STATE"), decodedId,
                                 decodedChain, decodeError),
