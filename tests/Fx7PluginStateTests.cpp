@@ -142,6 +142,35 @@ public:
     {
         juce::ScopedJuceInitialiser_GUI juceInitialiser;
 
+        beginTest("First factory lookup returns complete presets with stable addresses");
+        {
+            const auto* pinkMeltdown = fx::findFactoryPreset("pink-meltdown");
+            const auto& presets = fx::factoryPresets();
+            expectEquals(static_cast<int>(presets.size()), 11);
+            expect(pinkMeltdown == &presets.front());
+            expect(&fx::factoryPresets() == &presets);
+            for (const auto& preset : presets)
+            {
+                expect(fx::findFactoryPreset(preset.id) == &preset);
+                if (preset.id != "initial")
+                {
+                    for (const auto& issue : fx::validate(preset.chain, true).issues)
+                        expect(false, juce::String(preset.id) + " / " + juce::String(issue.nodeId)
+                            + ": " + juce::String(issue.detail));
+                }
+            }
+
+            const auto* initial = fx::findFactoryPreset("initial");
+            expect(initial != nullptr);
+            if (initial != nullptr)
+            {
+                expect(initial->chain.nodes.empty());
+                const auto initialTree = fx::toFactoryPresetValueTree(initial->id, initial->chain);
+                const auto initialEngineTree = initialTree.getChildWithName("FX_ENGINE_STATE");
+                expect(initialEngineTree.isValid() && initialEngineTree.getNumChildren() == 0);
+            }
+        }
+
         beginTest("New projects default to Gate and ADSR round-trips through plugin state");
         {
             CreativeSamplerAudioProcessor source;
@@ -216,7 +245,60 @@ public:
                 for (std::size_t index = 0; index < fx::factoryPresets().size(); ++index)
                 {
                     const auto& preset = fx::factoryPresets()[index];
+                    const auto directEngineTree = fx::toValueTree(preset.chain);
                     const auto factoryTree = fx::toFactoryPresetValueTree(preset.id, preset.chain);
+                    const auto wrappedEngineTree = factoryTree.getChildWithName("FX_ENGINE_STATE");
+
+                    expect(wrappedEngineTree.isEquivalentTo(directEngineTree),
+                        "Factory wrapper conversion must preserve the ChainState ValueTree.");
+                    expectEquals(static_cast<int>(preset.chain.nodes.size()),
+                                 wrappedEngineTree.getNumChildren());
+                    for (std::size_t nodeIndex = 0; nodeIndex < preset.chain.nodes.size(); ++nodeIndex)
+                    {
+                        const auto& sourceNode = preset.chain.nodes[nodeIndex];
+                        const auto treeNode = wrappedEngineTree.getChild(static_cast<int>(nodeIndex));
+                        const auto* effect = fx::findEffect(sourceNode.effectType);
+                        expect(effect != nullptr, "Factory chain node must resolve to an effect schema.");
+                        if (effect == nullptr) continue;
+                        expectEquals(static_cast<int>(sourceNode.parameters.size()),
+                                     static_cast<int>(effect->parameters.size()),
+                            "Factory node parameter count differs from its effect schema.");
+                        expectEquals(treeNode.getNumProperties(), 5 + static_cast<int>(sourceNode.parameters.size()),
+                            "FX node ValueTree must retain every source parameter property.");
+                        for (const auto& sourceParameter : sourceNode.parameters)
+                        {
+                            const auto property = juce::Identifier("p_" + sourceParameter.id);
+                            expect(treeNode.hasProperty(property),
+                                "FX node ValueTree is missing p_" + juce::String(sourceParameter.id.c_str()));
+                            if (treeNode.hasProperty(property))
+                                expectWithinAbsoluteError(static_cast<double>(treeNode.getProperty(property)),
+                                    sourceParameter.value, 0.0,
+                                    "FX node ValueTree changed parameter "
+                                        + juce::String(sourceParameter.id.c_str()));
+                        }
+                    }
+                    if ((preset.id == "digital-heartbeat" || preset.id == "angel-exe"
+                         || preset.id == "pink-meltdown") && !preset.chain.nodes.empty())
+                    {
+                        const auto& problemNode = preset.chain.nodes.front();
+                        const auto problemParameter = preset.id == "digital-heartbeat" ? "mode"
+                            : (preset.id == "angel-exe" ? "bitDepth" : "driveDb");
+                        const auto sourceParameter = std::find_if(problemNode.parameters.begin(),
+                            problemNode.parameters.end(), [problemParameter](const auto& item)
+                            { return item.id == problemParameter; });
+                        expect(sourceParameter != problemNode.parameters.end(),
+                            "Preset source ChainState must contain the reported problem parameter.");
+                        if (sourceParameter != problemNode.parameters.end())
+                        {
+                            const auto property = juce::Identifier("p_" + sourceParameter->id);
+                            expect(wrappedEngineTree.getChild(0).hasProperty(property),
+                                "Factory conversion must preserve the reported problem parameter.");
+                            const auto expectedValue = preset.id == "digital-heartbeat" ? 0.0
+                                : (preset.id == "angel-exe" ? 18.0 : 8.0);
+                            expectWithinAbsoluteError(sourceParameter->value, expectedValue, 0.0,
+                                "Factory preset source parameter does not match the expected value.");
+                        }
+                    }
                     auto factoryXml = factoryTree.createXml();
                     const auto isDiagnosticPreset = preset.id == "digital-heartbeat"
                         || preset.id == "angel-exe";
@@ -376,6 +458,71 @@ public:
                         }
                     }
                 }
+
+            beginTest("Previously missing FX nodes retain all factory parameter values");
+            const struct
+            {
+                const char* presetId;
+                const char* nodeId;
+                std::vector<fx::ParameterValue> parameters;
+            } expectations[] {
+                { "pink-meltdown", "TapeSat",
+                  { { "driveDb", 8.0 }, { "bias", 0.0 }, { "toneHz", 12000.0 }, { "mix", 1.0 } } },
+                { "digital-heartbeat", "Filter",
+                  { { "mode", 0.0 }, { "cutoffHz", 16000.0 }, { "resonanceQ", 1.4 }, { "mix", 1.0 } } },
+                { "angel-exe", "Bitcrush",
+                  { { "bitDepth", 18.0 }, { "holdRateHz", 32000.0 }, { "jitter", 0.0 },
+                    { "ditherEnabled", 0.0 }, { "mix", 0.16 } } }
+            };
+            for (const auto& expected : expectations)
+            {
+                const auto* preset = fx::findFactoryPreset(expected.presetId);
+                expect(preset != nullptr, expected.presetId);
+                if (preset == nullptr) continue;
+
+                const auto factoryTree = fx::toFactoryPresetValueTree(preset->id, preset->chain);
+                const auto node = findFxNode(factoryTree, expected.nodeId);
+                const auto context = juce::String(expected.presetId) + " / " + expected.nodeId;
+                expect(node.isValid(), context);
+                expectEquals(node.getNumProperties(), 5 + static_cast<int>(expected.parameters.size()), context);
+                for (const auto& parameter : expected.parameters)
+                {
+                    const auto property = juce::Identifier("p_" + parameter.id);
+                    const auto description = context + " / " + property.toString();
+                    expect(node.hasProperty(property), description);
+                    if (node.hasProperty(property))
+                    {
+                        const auto value = node.getProperty(property);
+                        expect(value.isDouble(), description);
+                        expectEquals(static_cast<double>(value), parameter.value, description);
+                    }
+                }
+            }
+
+            beginTest("toValueTree preserves parameters from an independently constructed ChainState");
+            fx::ChainState directChain;
+            directChain.presetId = "conversion-diagnostic";
+            directChain.nodes.push_back({ "manual-filter", "Filter", fx::Scope::global, true, 0.75,
+                { { "mode", 2.0 }, { "cutoffHz", 1234.5 }, { "resonanceQ", 1.25 }, { "mix", 0.75 } } });
+            directChain.nodes.push_back({ "manual-crush", "Bitcrush", fx::Scope::global, true, 0.4,
+                { { "bitDepth", 17.0 }, { "holdRateHz", 12345.0 }, { "jitter", 0.3 },
+                  { "ditherEnabled", 1.0 }, { "mix", 0.42 } } });
+            const auto directTree = fx::toValueTree(directChain);
+            expectEquals(directTree.getNumChildren(), static_cast<int>(directChain.nodes.size()));
+            for (std::size_t nodeIndex = 0; nodeIndex < directChain.nodes.size(); ++nodeIndex)
+            {
+                const auto& sourceNode = directChain.nodes[nodeIndex];
+                const auto treeNode = directTree.getChild(static_cast<int>(nodeIndex));
+                expectEquals(treeNode.getNumProperties(), 5 + static_cast<int>(sourceNode.parameters.size()));
+                for (const auto& sourceParameter : sourceNode.parameters)
+                {
+                    const auto property = juce::Identifier("p_" + sourceParameter.id);
+                    expect(treeNode.hasProperty(property));
+                    if (treeNode.hasProperty(property))
+                        expectWithinAbsoluteError(static_cast<double>(treeNode.getProperty(property)),
+                            sourceParameter.value, 0.0);
+                }
+            }
         }
 
         beginTest("Embedded PCM decoder and independent slice state validate serialized content");

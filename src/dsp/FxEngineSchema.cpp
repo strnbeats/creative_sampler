@@ -29,42 +29,6 @@ juce::Identifier serializedParameterProperty(const std::string& parameterId)
     return juce::Identifier("p_" + parameterId);
 }
 
-const std::vector<EffectSpec> effectRegistry {
-    { "legacy-basic", { p("tone", 0.0, 1.0, 1.0), p("drive", 0.0, 1.0, 0.0),
-                         p("echo", 0.0, 1.0, 0.0), p("blend", 0.0, 1.0, 0.0) },
-      true, false, true, true, 0 },
-    { "TapeSat", { p("driveDb", 0.0, 24.0, 0.0), p("bias", -0.5, 0.5, 0.0),
-                    p("toneHz", 2000.0, 20000.0, 12000.0), p("mix", 0.0, 1.0, 1.0) },
-      true, false, true, true, 0 },
-    { "Space", { p("decaySec", 0.15, 12.0, 2.0), p("size", 0.5, 2.0, 1.0),
-                  p("preDelayMs", 0.0, 200.0, 0.0), p("dampingHz", 1000.0, 18000.0, 8000.0),
-                  p("stereoWidth", 0.0, 1.0, 1.0), p("mix", 0.0, 1.0, 1.0) },
-      true, false, true, true, 0 },
-    { "Delay", { p("timeMs", 10.0, 2000.0, 280.0), p("feedback", 0.0, 0.9, 0.2),
-                  p("toneHz", 200.0, 18000.0, 10000.0), p("stereoMode", 0.0, 1.0, 0.0, 1.0),
-                  p("width", 0.0, 1.0, 1.0), p("mix", 0.0, 1.0, 1.0) },
-      true, false, true, true, 0 },
-    { "Modulation", { p("mode", 0.0, 1.0, 0.0, 1.0), p("rateHz", 0.05, 8.0, 0.5),
-                       p("depthMs", 0.0, 15.0, 5.0), p("feedback", -0.7, 0.7, 0.0),
-                       p("phaseDeg", 0.0, 180.0, 90.0), p("mix", 0.0, 1.0, 1.0) },
-      true, true, true, true, 1, true },
-    { "GranularTexture", { p("grainMs", 20.0, 250.0, 100.0), p("densityHz", 2.0, 32.0, 8.0),
-                            p("positionSprayMs", 0.0, 250.0, 0.0), p("pitchSemitones", -12.0, 12.0, 0.0),
-                            p("stereoSpread", 0.0, 1.0, 0.0), p("mix", 0.0, 1.0, 1.0) },
-      true, false, true, true, 0 },
-    { "Filter", { p("mode", 0.0, 3.0, 0.0, 1.0), p("cutoffHz", 20.0, 20000.0, 20000.0),
-                   p("resonanceQ", 0.5, 12.0, 0.707), p("mix", 0.0, 1.0, 1.0) },
-      true, true, true, true, 1, true },
-    { "Bitcrush", { p("bitDepth", 4.0, 24.0, 24.0, 1.0), p("holdRateHz", 1000.0, 48000.0, 48000.0),
-                     p("jitter", 0.0, 1.0, 0.0), p("ditherEnabled", 0.0, 1.0, 0.0, 1.0),
-                     p("mix", 0.0, 1.0, 1.0) },
-      true, true, true, true, 1, true },
-    { "StutterGate", { p("rateHz", 0.5, 20.0, 2.0), p("duty", 0.05, 0.95, 0.5),
-                        p("repeatWindowMs", 30.0, 1000.0, 180.0), p("repeatCount", 1.0, 8.0, 1.0, 1.0),
-                        p("gateDepth", 0.0, 1.0, 0.0), p("mix", 0.0, 1.0, 1.0) },
-      true, true, true, true, 1, true }
-};
-
 const ParameterSpec* findParameter(const EffectSpec& effect, const std::string& id) noexcept
 {
     const auto it = std::find_if(effect.parameters.begin(), effect.parameters.end(),
@@ -288,14 +252,51 @@ bool readBooleanProperty(const juce::var& value, bool& result)
 
 const std::vector<EffectSpec>& registry()
 {
+    // Presets may request effect specs before other translation units initialize.
+    static const std::vector<EffectSpec> effectRegistry {
+        { "legacy-basic", { p("tone", 0.0, 1.0, 1.0), p("drive", 0.0, 1.0, 0.0),
+                             p("echo", 0.0, 1.0, 0.0), p("blend", 0.0, 1.0, 0.0) },
+          true, false, true, true, 0 },
+        { "TapeSat", { p("driveDb", 0.0, 24.0, 0.0), p("bias", -0.5, 0.5, 0.0),
+                        p("toneHz", 2000.0, 20000.0, 12000.0), p("mix", 0.0, 1.0, 1.0) },
+          true, false, true, true, 0 },
+        { "Space", { p("decaySec", 0.15, 12.0, 2.0), p("size", 0.5, 2.0, 1.0),
+                      p("preDelayMs", 0.0, 200.0, 0.0), p("dampingHz", 1000.0, 18000.0, 8000.0),
+                      p("stereoWidth", 0.0, 1.0, 1.0), p("mix", 0.0, 1.0, 1.0) },
+          true, false, true, true, 0 },
+        { "Delay", { p("timeMs", 10.0, 2000.0, 280.0), p("feedback", 0.0, 0.9, 0.2),
+                      p("toneHz", 200.0, 18000.0, 10000.0), p("stereoMode", 0.0, 1.0, 0.0, 1.0),
+                      p("width", 0.0, 1.0, 1.0), p("mix", 0.0, 1.0, 1.0) },
+          true, false, true, true, 0 },
+        { "Modulation", { p("mode", 0.0, 1.0, 0.0, 1.0), p("rateHz", 0.05, 8.0, 0.5),
+                           p("depthMs", 0.0, 15.0, 5.0), p("feedback", -0.7, 0.7, 0.0),
+                           p("phaseDeg", 0.0, 180.0, 90.0), p("mix", 0.0, 1.0, 1.0) },
+          true, true, true, true, 1, true },
+        { "GranularTexture", { p("grainMs", 20.0, 250.0, 100.0), p("densityHz", 2.0, 32.0, 8.0),
+                                p("positionSprayMs", 0.0, 250.0, 0.0), p("pitchSemitones", -12.0, 12.0, 0.0),
+                                p("stereoSpread", 0.0, 1.0, 0.0), p("mix", 0.0, 1.0, 1.0) },
+          true, false, true, true, 0 },
+        { "Filter", { p("mode", 0.0, 3.0, 0.0, 1.0), p("cutoffHz", 20.0, 20000.0, 20000.0),
+                       p("resonanceQ", 0.5, 12.0, 0.707), p("mix", 0.0, 1.0, 1.0) },
+          true, true, true, true, 1, true },
+        { "Bitcrush", { p("bitDepth", 4.0, 24.0, 24.0, 1.0), p("holdRateHz", 1000.0, 48000.0, 48000.0),
+                         p("jitter", 0.0, 1.0, 0.0), p("ditherEnabled", 0.0, 1.0, 0.0, 1.0),
+                         p("mix", 0.0, 1.0, 1.0) },
+          true, true, true, true, 1, true },
+        { "StutterGate", { p("rateHz", 0.5, 20.0, 2.0), p("duty", 0.05, 0.95, 0.5),
+                            p("repeatWindowMs", 30.0, 1000.0, 180.0), p("repeatCount", 1.0, 8.0, 1.0, 1.0),
+                            p("gateDepth", 0.0, 1.0, 0.0), p("mix", 0.0, 1.0, 1.0) },
+          true, true, true, true, 1, true }
+    };
     return effectRegistry;
 }
 
 const EffectSpec* findEffect(const std::string& id) noexcept
 {
-    const auto it = std::find_if(effectRegistry.begin(), effectRegistry.end(),
+    const auto& effects = registry();
+    const auto it = std::find_if(effects.begin(), effects.end(),
         [&id](const auto& candidate) { return candidate.id == id; });
-    return it == effectRegistry.end() ? nullptr : &*it;
+    return it == effects.end() ? nullptr : &*it;
 }
 
 Validation validate(const ChainState& state, bool requireImplementedProcessors)
