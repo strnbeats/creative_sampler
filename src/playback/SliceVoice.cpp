@@ -67,6 +67,7 @@ bool SliceVoice::start(const SlicePlaybackSnapshot* snapshot, std::size_t region
     voiceTriggerId = triggerId;
     voiceStartFrame = startFrame;
     active = true;
+    keyDown = true;
     sliceEndReleaseStarted = false;
 
     constexpr auto halfPi = 1.57079632679489661923;
@@ -95,6 +96,7 @@ void SliceVoice::noteOff() noexcept
 {
     if (!active)
         return;
+    keyDown = false;
     envelope.noteOff();
 }
 

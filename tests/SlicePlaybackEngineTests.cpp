@@ -701,6 +701,18 @@ public:
                 engine.process(output, noteOffForStolenVoice, false);
                 expect(engine.activeVoiceCount() == SlicePlaybackEngine::maximumVoices);
                 expect(engine.activeMidiNotes()[77], "Note Off for the stolen key must not affect a surviving voice.");
+
+                SlicePlaybackEngine burst;
+                burst.prepare(48000.0);
+                expect(burst.publishSnapshot(SlicePlaybackSnapshot::create(sample, 506, model)));
+                midi.clear();
+                for (int note = 61; note <= 77; ++note)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(100)), note - 61);
+                midi.addEvent(juce::MidiMessage::noteOn(1, 61, static_cast<juce::uint8>(100)), 17);
+                output.clear();
+                burst.process(output, midi, false);
+                expect(burst.activeMidiNotes()[77], "Second overflow must preserve the newest voice.");
+                expect(!burst.activeMidiNotes()[62], "Second overflow must steal the next oldest voice.");
             }
         }
 
@@ -927,6 +939,36 @@ public:
             engine.process(output, releaseLast, false);
             expect(engine.activeVoiceCount() == 0);
             expect(!engine.activeMidiNotes()[60]);
+        }
+
+        beginTest("Overlapping releases consume distinct triggers on the same channel");
+        {
+            constexpr std::uint64_t sampleId = 520;
+            const auto sample = makeSample(4096, 1, 0.1f);
+            SliceEngine model;
+            expect(model.setSample(sampleId, 4096));
+            auto parameters = model.slices().front().parameters;
+            parameters.envelope = { 0.0f, 0.0f, 1.0f, 0.001f };
+            expect(model.setParameters(model.slices().front().id, parameters));
+            SlicePlaybackEngine engine;
+            engine.prepare(48000.0);
+            expect(engine.publishSnapshot(SlicePlaybackSnapshot::create(sample, sampleId, model)));
+            juce::AudioBuffer<float> output(2, 128);
+            juce::MidiBuffer events;
+            for (int channel : { 1, 2, 1 })
+                events.addEvent(juce::MidiMessage::noteOn(channel, 60, static_cast<juce::uint8>(100)), 0);
+            const std::array<juce::uint8, 1024> payload {};
+            events.addEvent(juce::MidiMessage::createSysExMessage(payload.data(), 1024), 4);
+            events.addEvent(juce::MidiMessage::noteOff(1, 60), 8);
+            events.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(0)), 8);
+            output.clear();
+            engine.process(output, events, false);
+            expect(engine.activeVoiceCount() == 1, "Only channel 2 should remain held.");
+            events.clear();
+            events.addEvent(juce::MidiMessage::noteOff(2, 60), 0);
+            output.clear();
+            engine.process(output, events, false);
+            expect(engine.activeVoiceCount() == 0);
         }
 
         beginTest("Basic Gate Note Off stops its source voice while global Delay tails continue");

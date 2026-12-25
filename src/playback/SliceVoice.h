@@ -19,6 +19,7 @@ public:
     bool renderFrame(float& left, float& right) noexcept;
 
     bool isActive() const noexcept { return active; }
+    bool isKeyDown() const noexcept { return active && keyDown; }
     bool usesSnapshot(const SlicePlaybackSnapshot* snapshot) const noexcept
     {
         return active && sourceSnapshot == snapshot;
@@ -45,6 +46,7 @@ private:
     std::uint64_t voiceTriggerId = 0;
     std::uint64_t voiceStartFrame = 0;
     bool active = false;
+    bool keyDown = false;
     bool sliceEndReleaseStarted = false;
     ADSREnvelope envelope;
     BandlimitedResampler resampler;

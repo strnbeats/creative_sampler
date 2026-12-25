@@ -129,6 +129,10 @@ void SlicePlaybackEngine::process(juce::AudioBuffer<float>& output,
     int cursor = 0;
     for (const auto metadata : midi)
     {
+        // JUCE copies long messages (e.g. SysEx) to the heap in getMessage().
+        // Only three-byte note events are consumed by this renderer.
+        if (metadata.numBytes != 3)
+            continue;
         const auto eventPosition = juce::jlimit(cursor, frames, metadata.samplePosition);
         renderRange(output, cursor, eventPosition, baseSampleWasPlaying);
         dispatchMidi(metadata.getMessage());
@@ -335,7 +339,7 @@ void SlicePlaybackEngine::startNote(int note, int velocity, int channel) noexcep
         {
             slot = 0;
             for (std::size_t i = 1; i < voices.size(); ++i)
-                if (voices[i].startFrame() < voices[slot].startFrame())
+                if (voices[i].triggerId() < voices[slot].triggerId())
                     slot = i;
         }
         voices[slot].noteOff();
@@ -350,11 +354,11 @@ void SlicePlaybackEngine::releaseNote(int note, int channel) noexcept
 {
     std::uint64_t newestTrigger = 0;
     for (auto& voice : voices)
-        if (voice.isActive() && voice.assignedNote() == note
+        if (voice.isKeyDown() && voice.assignedNote() == note
             && voice.assignedChannel() == channel)
             newestTrigger = std::max(newestTrigger, voice.triggerId());
     for (auto& voice : voices)
-        if (voice.isActive() && voice.assignedNote() == note
+        if (voice.isKeyDown() && voice.assignedNote() == note
             && voice.assignedChannel() == channel && voice.triggerId() == newestTrigger)
             voice.noteOff();
 }
