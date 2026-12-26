@@ -5,19 +5,12 @@ const particles = Array.from({ length: 28 }, (_, i) => ({
   phase: i * 2.39996, depth: (i * 37 % 29) / 29, drift: 1 + (i % 5) * .27,
 }));
 
-// Only these three silhouettes consist entirely of absolute coordinate pairs.
-// Deform the clip, rim and skirt together, leaving the calibrated scale fixed.
-export function contour(path: string, material: RotaryMaterial, amount: number) {
-  if (material !== 'chaos' && material !== 'chrome' && material !== 'motion') return path;
-  const lobes = material === 'chaos' ? 7 : material === 'chrome' ? 3 : 4;
-  return path.replace(/(\d+) (\d+)/g, (_, x, y) => {
-    const dx = Number(x) - 84, dy = Number(y) - 80;
-    const angle = Math.atan2(dy, dx);
-    const wave = Math.sin(lobes * angle + amount * tau) * .7
-      + Math.cos((lobes + 2) * angle - amount * 9) * .3;
-    const scale = .96 + wave * (material === 'chaos' ? .13 : .095);
-    return `${(84 + dx * scale).toFixed(2)} ${(80 + dy * scale).toFixed(2)}`;
-  });
+// A separate settling time for each inclusion keeps the layers from moving as one.
+function driftStyle(x: number, y: number, depth: number, scale = 1) {
+  return {
+    transform: `translate(${x}px,${y}px) scale(${scale})`,
+    transitionDuration: `${110 + Math.round(240 * depth)}ms`,
+  };
 }
 
 export function MineralResponse({ material, amount, id, ink }: {
@@ -53,11 +46,37 @@ export function MineralResponse({ material, amount, id, ink }: {
         <circle cx="-.68" cy="-.23" r=".07" fill="white" />
       </g>;
     })}
+    {(material === 'prism' || material === 'crush') && particles.slice(0, 9).map(({phase, depth, drift}, i) => {
+      const stepped = material === 'crush';
+      const slide = 13 * Math.sin(t * drift + phase);
+      const x = 84 + (i % 3 - 1) * 32 + slide;
+      const y = 80 + (Math.floor(i / 3) - 1) * 30 + (stepped ? 0 : 11 * Math.cos(t - phase));
+      return <g key={i} className="mineral-inclusion" style={driftStyle(x, y, depth)}>
+        {stepped ? <>
+          <rect x="-13" y="-6" width="26" height="12" fill="#051d32" opacity=".38" />
+          <path d="M-13 6V-6H13" fill="none" stroke={ink} opacity=".68" />
+          <rect x="-11" y="-4" width={5 + 16 * depth} height="8" fill={glow} />
+        </> : <path d="M-18 17L-4 -21L21 -6Z" fill={i % 2 ? glow : '#130b43'}
+          fillOpacity=".42" stroke={ink} strokeOpacity={.36 + .31 * Math.cos(t * drift + phase)} />}
+      </g>;
+    })}
+    {material === 'energy' && [0, 1, 2].map(i => {
+      const points = Array.from({length: 12}, (_, j) => {
+        const y = 80 + Math.sin(j * .58 + t + i) * 24 + Math.cos(j * 3.7 - t * 3 + i) * (4 + 8 * amount);
+        return `${18 + 12 * j},${y}`;
+      }).join(' ');
+      return <g key={i} fill="none" strokeLinejoin="round" opacity={.8 - i * .23}>
+        <polyline points={points} stroke="#b174ff" strokeWidth="5" opacity=".42" />
+        <polyline points={points} stroke={ink} strokeWidth="1.1" />
+      </g>;
+    })}
     {(material === 'heat' || material === 'energy' || material === 'film') &&
       <g className="mineral-light" style={{ opacity: `calc(${.1 + amount * .72} + .32 * var(--activity))` }}>
         {particles.slice(0, 4).map(({phase, drift}, i) =>
-          <ellipse key={i} cx={84 + 36 * Math.sin(phase + t * .6)}
-            cy={material === 'heat' ? 114 - 59 * amount + 13 * Math.sin(t * drift) : 80 + 32 * Math.cos(t + phase)}
+          <ellipse key={i} className="mineral-inclusion" style={driftStyle(
+            84 + 36 * Math.sin(phase + t * .85),
+            material === 'heat' ? 114 - 59 * amount + 13 * Math.sin(t * drift) : 80 + 32 * Math.cos(t + phase),
+            i / 4)}
             rx={material === 'film' ? 9 : 17 + amount * 18} ry={material === 'film' ? 79 : 14 + i * 6} fill={glow}/>)}
       </g>}
     {(material === 'grain' || material === 'space' || material === 'heat') &&
@@ -67,13 +86,20 @@ export function MineralResponse({ material, amount, id, ink }: {
         const x = 84 + Math.cos(a) * radius;
         const y = material === 'heat' ? 126 - amount * 77 + Math.sin(phase) * 23
           : 80 + Math.sin(a) * radius * (material === 'space' ? .48 : 1);
-        return <circle key={i} cx={x} cy={y} r={i % 6 === 0 ? 6 : .65 + depth}
-          fill={i % 6 === 0 ? glow : ink} opacity={.62 + .35 * Math.sin(a * 2)} />;
+        const large = i % 6 === 0;
+        const radiusPx = large ? (material === 'space' ? 8 : 6) : .65 + depth;
+        return <circle key={i} className="mineral-inclusion" style={driftStyle(x, y, depth)}
+          r={radiusPx} fill={large ? (material === 'space' ? bubble : glow) : ink}
+          opacity={.62 + .35 * Math.sin(a * 2)} />;
       })}
     {material === 'echo' && [0, 1, 2, 3].map(i => {
       const progress = (amount * 1.65 + i / 4) % 1;
-      return <circle key={i} cx="76" cy="84" r={5 + 58 * progress} fill="none" stroke={ink}
-        strokeWidth={2 - progress} opacity={.67 * Math.sin(progress * Math.PI)} />;
+      return <g key={i} className="mineral-inclusion" style={driftStyle(
+        84 + 18 * Math.sin(t + i * .56), 80 + 13 * Math.cos(t * 1.3 + i * .56), i / 4)}
+        opacity={.8 * Math.sin(progress * Math.PI)}>
+        <circle r={5 + 58 * progress} fill="none" stroke={ink} strokeWidth={2 - progress} />
+        <circle cx={5 + 58 * progress} r="7" fill={glow} />
+      </g>;
     })}
   </>;
 }

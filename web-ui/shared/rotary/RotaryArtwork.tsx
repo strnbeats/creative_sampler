@@ -1,7 +1,8 @@
 import { memo, useId } from 'react';
 import { useMaterialMotion } from './useMaterialMotion';
 import { SurfaceInlay } from './SurfaceInlay';
-import { contour, MineralResponse } from './MineralResponse';
+import { contour } from './mineralContour';
+import { MineralResponse } from './MineralResponse';
 import './rotary.css';
 
 export type RotaryMaterial = 'heat' | 'crush' | 'grain' | 'motion' | 'space' | 'chaos' | 'air' | 'prism' | 'echo' | 'chrome' | 'energy' | 'film';
