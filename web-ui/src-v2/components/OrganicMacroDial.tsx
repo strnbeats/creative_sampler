@@ -19,7 +19,7 @@ const clampPercent = (value: number) => Math.round(Math.min(100, Math.max(0, val
 
 export function OrganicMacroDial({ material, tint, label, hint, value, defaultValue, targets, disabled, onChange }: OrganicMacroDialProps) {
   const { handlers, dragging } = useRotaryDrag(value / 100,
-    next => onChange(clampPercent(next * 100)), { travel: 100 / .65, fineTravel: 500, disabled });
+    next => onChange(clampPercent(next * 100)), { travel: 100 / .65, fineTravel: 500, incremental: true, disabled });
   const hintId = useId();
   function handleKey(event: KeyboardEvent<HTMLDivElement>) {
     const next = macroKeyboardValue(event.key, value, event.shiftKey, defaultValue);
@@ -36,7 +36,7 @@ export function OrganicMacroDial({ material, tint, label, hint, value, defaultVa
       {...handlers}
       onDoubleClick={() => { if (!disabled) onChange(clampPercent(defaultValue)); }}
       onKeyDown={event => { if (!disabled) handleKey(event); }}>
-      <RotaryArtwork material={material} tint={tint} fraction={value / 100} />
+      <RotaryArtwork mineral material={material} tint={tint} fraction={value / 100} />
     </div>
     <div className="organic-macro-reading">
       <h3 title={label}>{label}</h3>

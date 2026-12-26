@@ -481,3 +481,12 @@ button { cursor: pointer; }
   .sample-header { gap: 6px; }
 }
 .lithic.is-empty { grid-template-rows: auto minmax(218px, 1fr) 53px; }
+
+.organic-macro .mineral-glint {
+  transform: translate(calc(3px * var(--turn)), calc(-2px * var(--lift)));
+  opacity: calc(.68 + .18 * var(--lift) + .14 * var(--activity));
+}
+.organic-macro.is-dragging .organic-macro-value { color: #aa4019; }
+@media (prefers-reduced-motion: reduce) {
+  .organic-macro .mineral-core, .organic-macro .mineral-glint { transform: none; }
+}

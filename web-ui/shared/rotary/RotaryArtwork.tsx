@@ -7,6 +7,10 @@ export type RotaryMaterial = 'heat' | 'crush' | 'grain' | 'motion' | 'space' | '
 
 type MaterialProps = { amount: number; paint: (name: string) => string };
 
+const minerals = import.meta.glob<string>('./minerals/*.webp', {
+  eager: true, query: '?inline', import: 'default',
+});
+
 const varieties = {
   heat: {
     top: '#7f452d', bottom: '#291419', ink: '#ffc38c', render: Heat,
@@ -391,8 +395,8 @@ export function MaterialSwatches({ materials, tint }: {
   </svg>;
 }
 
-export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4754e', fraction, bipolar = false, compact = false }: {
-  material: RotaryMaterial; tint?: string; fraction: number; bipolar?: boolean; compact?: boolean;
+export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4754e', fraction, bipolar = false, compact = false, mineral = false }: {
+  material: RotaryMaterial; tint?: string; fraction: number; bipolar?: boolean; compact?: boolean; mineral?: boolean;
 }) {
   const id = useId();
   const ref = (name: string) => `url(#${id}-${name})`;
@@ -404,6 +408,12 @@ export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4
 
   return <svg ref={motion} className="living-rotary" data-compact={compact || undefined} data-material={material} viewBox="0 0 168 168" aria-hidden="true">
     <defs>
+      {mineral && <radialGradient id={`${id}-lens`} cx=".49" cy=".47" r=".54">
+        <stop offset=".58" stopColor="#0d071e" stopOpacity="0" />
+        <stop offset=".84" stopColor="#090615" stopOpacity=".46" />
+        <stop offset=".95" stopColor={ink} stopOpacity=".32" />
+        <stop offset="1" stopColor="#100a18" stopOpacity=".75" />
+      </radialGradient>}
       <clipPath id={`${id}-face`}><path d={outline} /></clipPath>
       <linearGradient id={`${id}-body`} x2="32%" y2="100%">
         <stop stopColor={top} /><stop offset="1" stopColor={bottom} />
@@ -477,25 +487,37 @@ export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4
 
     <ellipse cx="84" cy="110" rx="61" ry="52" fill={ref('shadow')} />
     <g className="material-body">
-      <g className="dial-relief"><Relief material={material} amount={amount} tint={tint} ink={ink} paint={ref} /></g>
+      {!mineral && <g className="dial-relief"><Relief material={material} amount={amount} tint={tint} ink={ink} paint={ref} /></g>}
       <path d={outline} transform="translate(0 8)" fill={ref('skirt')} stroke={bottom} strokeWidth="1" />
       <path d={outline} transform="translate(0 4)" fill={top} fillOpacity=".8" />
       <path d={outline} fill={ref('body')} />
       <g clipPath={ref('face')}>
-        <g className="surface">
+        {mineral && <image className="mineral-core" href={minerals[`./minerals/${material}.webp`]}
+          x="6" y="2" width="156" height="156" transform={`rotate(${(amount - .5) * 112} 84 80)`} />}
+        <g className="surface" opacity={mineral ? .06 + .15 * amount : 1}>
           {compact
             ? <path d={swatchMarks[material]} fill="none" stroke={ink} opacity=".8" strokeWidth="4"
                 transform={`rotate(${(amount - .5) * 23} 84 80)`} />
             : <Texture amount={amount} paint={ref} />}
         </g>
-        <path d={outline} fill={tint} opacity=".12" />
-        <path d={outline} fill={ref('reflection')} />
-        <SurfaceInlay material={material} ink={ink} amount={amount} />
+        <path d={outline} fill={tint} opacity={mineral ? .055 : .12} />
+        <path d={outline} fill={ref('reflection')} opacity={mineral ? .65 : 1} />
+        {mineral ? <>
+          <path d={outline} fill={ref('lens')} />
+          <g className="mineral-glint" fill="none" strokeLinecap="round">
+            <path d={outline} stroke="#fff9ee" strokeWidth="3" opacity=".58"
+              transform="translate(2 3) scale(.98)" strokeDasharray="22 3 4 9 44 380" />
+            <path d="M37 64Q49 37 81 33" stroke="white" opacity=".36" strokeWidth="1.2" />
+            <path d="M93 130Q121 121 132 95" stroke={ink} opacity=".7" strokeWidth="1.6" />
+          </g>
+        </> : <SurfaceInlay material={material} ink={ink} amount={amount} />}
         <path d={outline} fill="none" stroke={ink} strokeWidth="6" opacity=".18" />
       </g>
       <path d={outline} fill="none" stroke={bottom} strokeWidth=".75" />
       <path d={outline} transform="translate(0 1)" fill="none" stroke={ink} strokeWidth=".65" opacity=".62" />
     </g>
+    {mineral && <path d="M24.11 126.79 A76 76 0 1 1 143.89 126.79" pathLength="100"
+      stroke="#aa5835" strokeWidth="1.65" fill="none" strokeDasharray={`${amount * 100} 100`} />}
     {Array.from({ length: 17 }, (_, index) => {
       const [x1, y1] = point(-128 + index * 16, index % 4 === 0 ? 73 : 76);
       const [x2, y2] = point(-128 + index * 16, 80);
