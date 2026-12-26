@@ -52,3 +52,11 @@
     transition: none;
   }
 }
+
+.living-rotary .mineral-light { mix-blend-mode: screen; }
+@media (prefers-reduced-motion: no-preference) {
+  .living-rotary .mineral-bead {
+    transition-property: transform;
+    transition-timing-function: cubic-bezier(.16,.76,.32,1.22);
+  }
+}

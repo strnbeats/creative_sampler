@@ -1,6 +1,7 @@
 import { memo, useId } from 'react';
 import { useMaterialMotion } from './useMaterialMotion';
 import { SurfaceInlay } from './SurfaceInlay';
+import { contour, MineralResponse } from './MineralResponse';
 import './rotary.css';
 
 export type RotaryMaterial = 'heat' | 'crush' | 'grain' | 'motion' | 'space' | 'chaos' | 'air' | 'prism' | 'echo' | 'chrome' | 'energy' | 'film';
@@ -403,7 +404,10 @@ export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4
   const amount = Math.max(0, Math.min(1, fraction));
   const motion = useMaterialMotion(amount);
   const angle = -128 + amount * 256;
-  const { ink, top, bottom, outline, render: Texture } = varieties[material];
+  const { ink, top, bottom, outline: baseOutline, render: Texture } = varieties[material];
+  const responsive = mineral && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const outline = responsive ? contour(baseOutline, material, amount) : baseOutline;
+  const faceted = material === 'crush' || material === 'prism' || material === 'chaos';
   const [tipX, tipY] = point(angle, 76);
 
   return <svg ref={motion} className="living-rotary" data-compact={compact || undefined} data-material={material} viewBox="0 0 168 168" aria-hidden="true">
@@ -493,8 +497,8 @@ export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4
       <path d={outline} fill={ref('body')} />
       <g clipPath={ref('face')}>
         {mineral && <image className="mineral-core" href={minerals[`./minerals/${material}.webp`]}
-          x="6" y="2" width="156" height="156" transform={`rotate(${(amount - .5) * 112} 84 80)`} />}
-        <g className="surface" opacity={mineral ? .06 + .15 * amount : 1}>
+          x="6" y="2" width="156" height="156" />}
+        <g className="surface" opacity={mineral ? (faceted ? .11 + .39 * amount : .06 + .15 * amount) : 1}>
           {compact
             ? <path d={swatchMarks[material]} fill="none" stroke={ink} opacity=".8" strokeWidth="4"
                 transform={`rotate(${(amount - .5) * 23} 84 80)`} />
@@ -503,6 +507,7 @@ export const RotaryArtwork = memo(function RotaryArtwork({ material, tint = '#b4
         <path d={outline} fill={tint} opacity={mineral ? .055 : .12} />
         <path d={outline} fill={ref('reflection')} opacity={mineral ? .65 : 1} />
         {mineral ? <>
+          <MineralResponse material={material} amount={responsive ? amount : .5} id={id} ink={ink} />
           <path d={outline} fill={ref('lens')} />
           <g className="mineral-glint" fill="none" strokeLinecap="round">
             <path d={outline} stroke="#fff9ee" strokeWidth="3" opacity=".58"

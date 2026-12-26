@@ -488,5 +488,5 @@ button { cursor: pointer; }
 }
 .organic-macro.is-dragging .organic-macro-value { color: #aa4019; }
 @media (prefers-reduced-motion: reduce) {
-  .organic-macro .mineral-core, .organic-macro .mineral-glint { transform: none; }
+  .organic-macro .mineral-glint { transform: none; }
 }
